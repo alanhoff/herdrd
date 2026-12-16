@@ -1,0 +1,13 @@
+# For a service, uncomment one role. Foreground commands choose their own.
+# daemon: {mode: connect, name: alpha}
+# daemon: {mode: server}
+server:
+  bind: "0.0.0.0:8443"
+  public_url: "https://server:8443"
+  secret_file: /run/secrets/mesh
+  tls_cert: /run/secrets/server.crt
+  tls_key: /run/secrets/server.key
+peer:
+  url: "https://server:8443"
+  secret_file: /run/secrets/mesh
+ca_cert: /run/secrets/ca.crt
