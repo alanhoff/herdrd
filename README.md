@@ -83,7 +83,6 @@ the same identity, then run these as the **hc user**, not root:
 herdrd daemon setup          # register, enable at boot and start
 herdrd daemon check          # service, config, active role and mesh
 herdrd daemon check --json   # one object, same exit code
-herdrd daemon remove         # stop and unregister only this service
 ```
 
 Setup does not create, copy or edit YAML. It can succeed before a config
@@ -111,7 +110,7 @@ peer:
 
 For invitation enrollment use `peer.invite_file` **instead of** `peer.secret_file`.
 Remove the invitation file after enrollment. For a server, add
-`daemon: {mode: server}` to the server settings below or in the example file.
+`daemon: {mode: server}` to [config.example.yaml](config.example.yaml).
 Only `daemon: {mode: server, name: hub}` also runs a peer. Foreground commands
 still select their own roles and names.
 
@@ -126,7 +125,8 @@ only the on-disk configuration is available.
 
 Check exits zero only for a boot-enabled, running service using the current
 valid config with a healthy mesh. In JSON, use `ready`, `using_previous` and
-`issues`. Setup and removal are repeatable. Removal keeps the binary, config,
+`issues`. To stop and unregister only this account's service, run
+`herdrd daemon remove`. Setup and removal are repeatable. Removal keeps the binary, config,
 identity, grants, enrollment, hc sessions, registrations and Linux lingering.
 
 ## Individual devices and access rules
@@ -205,8 +205,18 @@ cargo test --release --locked
 python3 proof.py --prepare     # create .mesh once, with a two-day test CA
 python3 -u proof.py
 python3 -Bu features.py
-ael pin
-ael check
+```
+
+AEL indexes Git-visible files. For the local proof labs, use a separate Git
+index with intent-to-add entries. This keeps the four files ignored and
+leaves the checkout's staging area alone.
+
+```sh
+(
+  export GIT_INDEX_FILE="$PWD/target/ael-local.index" AEL_NO_DAEMON=1
+  git add --intent-to-add --force -- proof.py features.py compose.yaml compose.features.yaml
+  ael pin && ael check
+)
 ```
 
 The first lab uses exactly four services. The second uses two servers and

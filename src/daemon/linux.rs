@@ -1,4 +1,4 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, fs, os::unix::fs::MetadataExt, path::PathBuf, process::Command};
 
 use anyhow::{Context, Result, ensure};
 
@@ -31,15 +31,27 @@ fn linger(user: &str) -> Result<bool> {
 }
 
 fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
-    let user = account()?;
+    account()?;
     // The user manager may have started with a different XDG_CONFIG_HOME than this shell.
     let paths = run(
-        "systemctl",
-        &["--user", "show", "--property=UnitPath", "--value"],
+        "busctl",
+        &[
+            "--user",
+            "--json=short",
+            "get-property",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "UnitPath",
+        ],
     )?;
-    let dir = paths
-        .split_whitespace()
-        .find(|p| p.ends_with("/systemd/user"))
+    let paths: serde_json::Value = serde_json::from_str(&paths)?;
+    let dir = paths["data"]
+        .as_array()
+        .context("systemd did not return its unit paths")?
+        .iter()
+        .filter_map(|p| p.as_str())
+        .find(|p| p.ends_with("/systemd/user") && !p.starts_with("/etc/"))
         .context("cannot find the systemd user unit directory")?;
     let path = PathBuf::from(dir).join(UNIT);
     let state = run(
@@ -64,10 +76,18 @@ fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
     );
     let contents = match fs::symlink_metadata(&path) {
         Ok(meta) => {
-            ensure!(meta.is_file(), "refusing foreign unit {}", path.display());
+            ensure!(
+                meta.is_file() && meta.uid() == unsafe { libc::geteuid() },
+                "refusing foreign unit {}",
+                path.display()
+            );
             let contents = fs::read_to_string(&path)?;
             ensure!(
-                contents.starts_with(OWNER),
+                contents.starts_with(OWNER)
+                    && contents
+                        .lines()
+                        .any(|line| line.starts_with("ExecStart=\"/")
+                            && line.ends_with("\" daemon run")),
                 "refusing unmanaged unit {}",
                 path.display()
             );
@@ -83,16 +103,8 @@ fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
         Err(e) => return Err(e.into()),
     };
     let enabled = get("UnitFileState=") == "enabled" && get("LoadState=") == "loaded";
-    let lingering = linger(&user)?;
-    let issue = if !lingering {
-        Some(format!(
-            "lingering is disabled; run loginctl enable-linger {user}"
-        ))
-    } else if enabled && get("Restart=") != "always" {
-        Some("automatic restart is disabled; rerun herdrd daemon setup".to_string())
-    } else {
-        None
-    };
+    let issue = (enabled && get("Restart=") != "always")
+        .then(|| "automatic restart is disabled; rerun herdrd daemon setup".to_string());
     let pid = get("MainPID=")
         .parse()
         .ok()
@@ -102,7 +114,7 @@ fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
         contents,
         Registration {
             installed: true,
-            boot: enabled && lingering,
+            boot: enabled,
             pid,
             issue,
         },
@@ -110,7 +122,21 @@ fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
 }
 
 pub(super) fn inspect() -> Result<Registration> {
-    Ok(unit()?.2)
+    let mut registration = unit()?.2;
+    if registration.installed {
+        let user = account()?;
+        match linger(&user) {
+            Ok(true) => (),
+            result => {
+                registration.boot = false;
+                registration.issue = Some(match result {
+                    Err(error) => error.to_string(),
+                    _ => format!("lingering is disabled; run loginctl enable-linger {user}"),
+                });
+            }
+        }
+    }
+    Ok(registration)
 }
 
 fn quoted(value: &str) -> String {

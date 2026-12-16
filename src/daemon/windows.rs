@@ -545,7 +545,10 @@ fn service_main(args: Vec<OsString>) {
             unsafe { IsUserAnAdmin() } == 0,
             "refusing to run the mesh as an administrator"
         );
-        ensure!(args[0] == name(&account()?)?.as_str(), "service account mismatch");
+        ensure!(
+            args[0] == name(&account()?)?.as_str(),
+            "service account mismatch"
+        );
         handle.set_service_status(status(ServiceState::Running, ServiceExitCode::NO_ERROR))?;
         if matches!(super::service(stop.clone())?, Exit::Restart) && !stop.is_cancelled() {
             handle

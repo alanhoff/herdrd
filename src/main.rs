@@ -261,7 +261,7 @@ async fn run(
     let Daemon {
         mesh,
         name,
-        mut server,
+        server,
         invitation,
         ca,
     } = daemon;
@@ -282,32 +282,42 @@ async fn run(
         alpns.push(tunnel::ALPN.to_vec());
         alpns.push(tunnel::PING_ALPN.to_vec());
     }
-    let authority = if let Some(host) = server.as_mut() {
-        Some(Arc::new(Authority::open(
-            host.settings.enrollment,
-            host.settings.policy.take(),
-            name.clone(),
-            host.settings.cluster_dir.take(),
-        )?))
+    let host = if let Some(Hosting {
+        bind,
+        tls,
+        settings,
+    }) = server
+    {
+        let hub = name.clone();
+        let authority = tokio::task::spawn_blocking(move || {
+            Authority::open(
+                settings.enrollment,
+                settings.policy,
+                hub,
+                settings.cluster_dir,
+            )
+        })
+        .await??;
+        Some((bind, tls, Arc::new(authority)))
     } else {
         None
     };
-    let endpoint = relay::endpoint(key.clone(), &mesh, authority.as_deref(), ca, alpns).await?;
+    let authority = host.as_ref().map(|(_, _, authority)| authority.as_ref());
+    let endpoint = relay::endpoint(key.clone(), &mesh, authority, ca, alpns).await?;
     report!("endpoint id={}", endpoint.id());
     if let Some(token) = invitation {
         tokio::select! {
             _ = stop.cancelled() => return Ok(()),
             result = timeout(
-            Duration::from_secs(90),
-            relay::enroll(&endpoint, &mesh, &key, name.as_deref().unwrap(), &token),
-        ) => result.context("enrollment timeout")??,
+                Duration::from_secs(90),
+                relay::enroll(&endpoint, &mesh, &key, name.as_deref().unwrap(), &token),
+            ) => result.context("enrollment timeout")??,
         }
         tokio::fs::write(config::state()?.join("enrolled"), mesh.marker()).await?;
         endpoint.network_change().await;
     }
     let (publish, routes) = watch::channel(None);
-    let directory = if let Some(Hosting { bind, tls, .. }) = server {
-        let authority = authority.unwrap();
+    let directory = if let Some((bind, tls, authority)) = host {
         workers.spawn(relay::serve(
             bind,
             tls,

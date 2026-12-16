@@ -103,7 +103,7 @@ pub fn command(command: Command) -> Result<ExitCode> {
             loop {
                 let registration = native::inspect()?;
                 ensure!(
-                    registration.boot,
+                    registration.boot && registration.issue.is_none(),
                     "{}",
                     registration
                         .issue
@@ -111,7 +111,11 @@ pub fn command(command: Command) -> Result<ExitCode> {
                         .unwrap_or("service is not enabled at boot")
                 );
                 let result = runtime(&registration);
-                if result.is_ok() || Instant::now() >= until {
+                if result
+                    .as_ref()
+                    .is_ok_and(|info| info["config"] != "pending" && info["config"] != "waiting")
+                    || Instant::now() >= until
+                {
                     let info = result?;
                     println!(
                         "herdrd enabled at boot for {}. Configuration: {} ({})",
@@ -264,7 +268,8 @@ pub async fn supervise(
             continue;
         }
         // Bad samples are retried even when only a referenced credential or key changes.
-        let daemon = match prepare(&bytes, &key) {
+        let identity = key.clone();
+        let daemon = match tokio::task::spawn_blocking(move || prepare(&bytes, &identity)).await? {
             Ok(daemon) => daemon,
             Err(error) => {
                 info["config"] = json!("invalid");
@@ -279,6 +284,7 @@ pub async fn supervise(
         info["config"] = json!("valid");
         info["config_error"] = Value::Null;
         info["startup_error"] = Value::Null;
+        info["applied"] = json!(hash.to_hex().as_str());
         info["mode"] = json!(if daemon.server.is_some() {
             "server"
         } else {
@@ -332,7 +338,9 @@ fn check(as_json: bool) -> ExitCode {
         issues.push(e.to_string());
         "unknown".into()
     });
-    let manager = match native::inspect() {
+    let registration = native::inspect();
+    let known = registration.is_ok();
+    let manager = match registration {
         Ok(manager) => {
             if let Some(error) = &manager.issue {
                 issues.push(error.clone());
@@ -366,6 +374,22 @@ fn check(as_json: bool) -> ExitCode {
             json!({"config": "unknown"})
         }
     });
+    // A check can arrive between a save and the supervisor's next sample.
+    if info["config"] == "valid"
+        && let Some(applied) = info["applied"].as_str()
+        && let Some(path) = info["config_path"].as_str()
+    {
+        match fs::read(path) {
+            Ok(bytes) if applied != blake3::hash(&bytes).to_hex().as_str() => {
+                info["config"] = json!("pending")
+            }
+            Err(e) => {
+                info["config"] = json!(read_error(&e));
+                info["config_error"] = json!(format!("cannot read config.yaml: {e}"));
+            }
+            _ => (),
+        }
+    }
     for field in ["config_error", "startup_error"] {
         if let Some(message) = info[field].as_str() {
             issues.push(message.into());
@@ -377,31 +401,44 @@ fn check(as_json: bool) -> ExitCode {
     }
     let current = info["config"] == "valid";
     let previous = !current && !info["mesh"].is_null();
+    if manager.pid.is_some() && issues.is_empty() && (!current || !healthy) {
+        issues.push(
+            if current {
+                "mesh is starting"
+            } else {
+                "waiting for stable configuration"
+            }
+            .into(),
+        );
+    }
     let ready = manager.installed
         && manager.boot
         && manager.pid.is_some()
         && current
         && healthy
         && issues.is_empty();
-    info["installed"] = json!(manager.installed);
-    info["boot_enabled"] = json!(manager.boot);
-    info["running"] = json!(manager.pid.is_some());
-    info["pid"] = json!(manager.pid);
-    info["account"] = json!(account);
-    info["using_previous"] = json!(previous);
-    info["ready"] = json!(ready);
-    info["issues"] = json!(issues);
     if as_json {
-        println!("{info}");
+        let report = json!({
+            "installed": known.then_some(manager.installed), "boot_enabled": known.then_some(manager.boot),
+            "running": known.then_some(manager.pid.is_some()), "pid": manager.pid, "account": account,
+            "config_path": info["config_path"], "config": info["config"], "config_error": info["config_error"],
+            "startup_error": info["startup_error"], "mode": info["mode"], "name": info["name"],
+            "mesh": info["mesh"], "using_previous": previous, "ready": ready, "issues": issues,
+        });
+        println!("{report}");
     } else {
-        let state = if manager.pid.is_some() {
+        let state = if !known {
+            "unknown"
+        } else if manager.pid.is_some() {
             "running"
         } else if manager.installed {
             "stopped"
         } else {
             "not installed"
         };
-        let boot = if manager.boot {
+        let boot = if !known {
+            "boot status unknown"
+        } else if manager.boot {
             "enabled at boot"
         } else {
             "not enabled at boot"

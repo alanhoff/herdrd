@@ -330,7 +330,9 @@ impl Live {
                     .context("local herdrd is a foreground process")?;
                 result["pid"] = json!(std::process::id());
                 if let Some(operator) = &live.operator {
-                    result["mesh"] = operator.status();
+                    let status = operator.status();
+                    result["mesh"] =
+                        json!({"healthy": status["healthy"], "issues": status["issues"]});
                 }
                 return Ok(Reply { ok: true, result });
             }
