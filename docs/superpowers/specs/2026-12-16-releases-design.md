@@ -1,6 +1,6 @@
 # Public builds and releases
 
-Publish this project at `github.com/alanhoff/herderd` using the local
+Publish this project at `github.com/alanhoff/herdrd` using the local
 `gh` login. Keep the Cargo package and executable named `herdrd`.
 Include the project source, not local credentials, state or proof logs.
 The separate daemon work owns Windows support. Use its completed source

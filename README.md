@@ -12,7 +12,7 @@ See [herdr-core security](https://github.com/herdrdev/herdr-core/blob/v0.1.23/do
 
 ## Downloads
 
-[Download the latest release](https://github.com/alanhoff/herderd/releases/latest)
+[Download the latest release](https://github.com/alanhoff/herdrd/releases/latest)
 for Linux (x64 or ARM64), macOS (Apple silicon) or Windows (x64). On Linux,
 choose `gnu` for glibc or `musl` for a static binary. Each archive contains
 `herdrd` or `herdrd.exe`. Peers also need [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json).
