@@ -24,7 +24,9 @@ that commit and publishes the archives and `SHA256SUMS`. No manual tag is needed
 
 ## Run on Linux
 
-Build with stable Rust. Install [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json)
+Source builds need stable Rust and [Native Shell 0.11.1](https://nsh.dev/docs/installation/).
+Cargo packages the dashboard into the binary. Release users do not need Native Shell.
+Install [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json)
 on each peer, including a named server. The Dockerfile pins both supported
 Linux archive digests. For a local install, use an empty install directory or
 an account without an existing core installation:
@@ -74,9 +76,30 @@ identity, socket and ownership records in `$XDG_STATE_HOME/herdrd`
 them. Avoid racing a manual change with removal: `hc machine rm` takes a
 name, not a conditional target.
 
+## Dashboard
+
+The dashboard is off by default. To enable it on a server, add this
+top-level section to `config.yaml` and replace the example credentials:
+
+```yaml
+dashboard:
+  auth: {username: "admin", password: "replace-with-a-long-random-password"}
+```
+
+Open `/dashboard` on the server's HTTPS origin, for example
+<https://localhost:3000/dashboard>. It uses `server.bind` and the server's TLS
+certificate. There is no extra port. The `connect` role does not serve it.
+
+Keep the config file private. Usernames cannot contain `:`. Signing out,
+restarting the server or reaching the eight-hour limit ends a session.
+Set `dashboard: {auth: false}` to allow anyone who can reach the server to
+view the dashboard. Omit `dashboard` to remove its routes entirely.
+Restart foreground commands after editing.
+
 ## Always-on service
 
-Install the binary in a permanent location. Stop any foreground herdrd using
+Install the binary in a permanent location. Use that same executable for
+setup, inspection and removal. Stop any foreground herdrd using
 the same identity, then run these as the **hc user**, not root:
 
 ```sh

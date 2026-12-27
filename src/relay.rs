@@ -23,7 +23,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     access::{self, Authority},
-    config::{Enrollment, Mesh, valid_bearer},
+    config::{Dashboard, Enrollment, Mesh, valid_bearer},
+    dashboard,
 };
 
 const HOME: &str = "x-herdrd-relay";
@@ -153,6 +154,7 @@ fn handlers(endpoint: Endpoint, gate: Arc<Gate>) -> Handlers {
 pub async fn serve(
     bind: SocketAddr,
     tls: rustls::ServerConfig,
+    dashboard: Option<Dashboard>,
     mesh: Arc<Mesh>,
     authority: Arc<Authority>,
     endpoint: Endpoint,
@@ -167,10 +169,15 @@ pub async fn serve(
     let tls = TlsConfig::new(Arc::new(tls));
     let mut books = authority.subscribe();
     let gate = Arc::new(Gate { mesh, authority });
+    let mut routes = handlers(endpoint, gate.clone());
+    if let Some(settings) = dashboard {
+        dashboard::register(&mut routes, settings);
+        log::info!("dashboard: {}dashboard", gate.mesh.primary().as_str());
+    }
     let service = RelayService::builder()
         .relay_urls(RelayUrls::new([gate.mesh.primary().clone()])?)
         .min_protocol_version(RelayProtocolVersion::V3)
-        .handlers(handlers(endpoint, gate.clone()))
+        .handlers(routes)
         .access(gate)
         .build()?;
 
@@ -310,7 +317,7 @@ pub async fn enroll(
                     }
                 }
             }
-            Err(e) => report!("enrollment: {e}"),
+            Err(e) => log::info!("enrollment: {e}"),
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }

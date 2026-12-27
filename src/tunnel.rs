@@ -206,9 +206,11 @@ impl Peer {
                 accepted = ipc::accept(&mut listener) => {
                     let socket = accepted?;
                     let peer = self.clone();
+                    #[cfg(windows)]
+                    let user = listener.user.clone();
                     tasks.spawn(async move {
-                        if let Err(e) = peer.dial(socket).await {
-                            report!("wrap: {e}");
+                        if let Err(e) = peer.dial(socket, #[cfg(windows)] &user).await {
+                            log::info!("wrap: {e}");
                         }
                     });
                 }
@@ -218,15 +220,16 @@ impl Peer {
         Ok(())
     }
 
-    async fn dial(&self, mut socket: ipc::Stream) -> Result<()> {
-        // Named pipes cannot half-close. Give stdin its own pipe so stdout can drain.
-        #[cfg(windows)]
-        let reader = timeout(SETUP, ipc::upload(&mut socket)).await??;
-        let (conn, tx, rx) = timeout(SETUP, async {
+    async fn dial(&self, mut socket: ipc::Stream, #[cfg(windows)] user: &str) -> Result<()> {
+        let (conn, tx, rx, reader, writer) = timeout(SETUP, async {
             let mut raw = [0; 32];
             socket.read_exact(&mut raw).await?;
             let id = EndpointId::from_bytes(&raw)?;
-            let conn = self.endpoint.connect(self.route(id)?, ALPN).await?;
+            let route = self.route(id)?;
+            // Named pipes cannot half-close. Give stdin its own pipe so stdout can drain.
+            #[cfg(windows)]
+            let reader = ipc::upload(&mut socket, user).await?;
+            let conn = self.endpoint.connect(route, ALPN).await?;
             ensure!(conn.remote_id() == id, "peer identity mismatch");
             let (mut tx, mut rx) = conn.open_bi().await?;
             tx.write_all(&[OPEN]).await?;
@@ -234,15 +237,15 @@ impl Peer {
             self.route(id)?;
             socket.write_u8(READY).await?;
             if self.trace_paths {
-                report!("opened id={id}");
+                log::info!("opened id={id}");
             }
-            Ok::<_, anyhow::Error>((conn, tx, rx))
+            #[cfg(unix)]
+            let (reader, writer) = socket.into_split();
+            #[cfg(windows)]
+            let writer = socket;
+            Ok::<_, anyhow::Error>((conn, tx, rx, reader, writer))
         })
         .await??;
-        #[cfg(unix)]
-        let (reader, writer) = socket.into_split();
-        #[cfg(windows)]
-        let writer = socket;
         self.pump(&conn, tx, rx, reader, writer, true).await
     }
 
@@ -302,7 +305,7 @@ impl Peer {
                     && self.trace_paths
                     && let Some(path) = health::path(conn)
                 {
-                    report!("send id={id} selected={} bytes={n}", path.selected);
+                    log::info!("send id={id} selected={} bytes={n}", path.selected);
                 }
             }
             tx.finish()?;

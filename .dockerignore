@@ -1,5 +1,9 @@
 *
 !Cargo.toml
 !Cargo.lock
+!build.rs
+!nsh.json
+!web/
+web/.nsh/
 !src/
 !config.example.yaml

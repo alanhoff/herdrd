@@ -159,7 +159,7 @@ pub mod pipes {
 
     pub struct Listener {
         name: String,
-        user: String,
+        pub user: String,
         next: Stream,
     }
 
@@ -261,15 +261,14 @@ pub mod pipes {
         Ok(pipe)
     }
 
-    pub async fn upload(socket: &mut Stream) -> Result<Stream> {
-        let user = sid(&account()?)?;
+    pub async fn upload(socket: &mut Stream, user: &str) -> Result<Stream> {
         let nonce = rand::random::<[u8; 16]>();
         let name = address(
             &crate::config::session_dir()?,
             &data_encoding::HEXLOWER.encode(&nonce),
-            &user,
+            user,
         );
-        let input = create(&name, &user, true)?;
+        let input = create(&name, user, true)?;
         socket.write_all(&nonce).await?;
         input.connect().await?;
         Ok(input)

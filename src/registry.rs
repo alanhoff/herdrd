@@ -151,7 +151,7 @@ pub async fn sync(
         let actual = match listing {
             Ok(list) => list.machines,
             Err(e) => {
-                report!("registry list: {e}");
+                log::info!("registry list: {e}");
                 *health.registry_errors.lock().unwrap() = vec![format!("registry list: {e}")];
                 continue;
             }
@@ -199,7 +199,7 @@ pub async fn sync(
             save(&path, &owned).await?;
         }
         for error in &errors {
-            report!("{error}");
+            log::info!("{error}");
         }
         *health.registry_errors.lock().unwrap() = errors;
     }

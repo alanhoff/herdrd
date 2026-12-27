@@ -1,17 +1,8 @@
-macro_rules! report {
-    ($($arg:tt)*) => {
-        if let Some(log) = $crate::daemon::SERVICE_LOG.get() {
-            log(&format!($($arg)*))
-        } else {
-            eprintln!($($arg)*)
-        }
-    };
-}
-
 mod access;
 mod admin;
 mod config;
 mod daemon;
+mod dashboard;
 mod discovery;
 mod health;
 mod ipc;
@@ -41,6 +32,22 @@ use access::Authority;
 use config::Mesh;
 use discovery::Directory;
 use tunnel::Peer;
+
+struct Diagnostics(fn(&str));
+
+impl log::Log for Diagnostics {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target().split("::").next() == Some(env!("CARGO_CRATE_NAME"))
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            (self.0)(&record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -86,6 +93,7 @@ struct Hosting {
 struct Daemon {
     mesh: Mesh,
     name: Option<String>,
+    dashboard: Option<config::Dashboard>,
     server: Option<Hosting>,
     invitation: Option<String>,
     ca: Vec<CertificateDer<'static>>,
@@ -127,6 +135,7 @@ impl Daemon {
                 Self {
                     mesh,
                     name,
+                    dashboard: cfg.dashboard,
                     ca,
                     invitation: None,
                     server: Some(Hosting {
@@ -168,6 +177,7 @@ impl Daemon {
                 Self {
                     mesh,
                     name: Some(name),
+                    dashboard: None,
                     ca,
                     server: None,
                     invitation,
@@ -184,6 +194,13 @@ impl Daemon {
 
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
+    let logger: &'static Diagnostics = match &cli {
+        #[cfg(any(windows, target_os = "macos"))]
+        Cli::Daemon(daemon::Command::Run) => &Diagnostics(daemon::log),
+        _ => &Diagnostics(|message| eprintln!("{message}")),
+    };
+    log::set_logger(logger).expect("initialize diagnostics");
+    log::set_max_level(log::LevelFilter::Info);
     if let Cli::Wrap { id, request } = cli {
         return Ok(match tunnel::wrap(&id, &request) {
             Ok(()) => ExitCode::SUCCESS,
@@ -229,7 +246,8 @@ fn drive(
 ) -> Result<daemon::Exit> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let live = Arc::new(Mutex::new(admin::Live::default()));
-        let listener = ipc::bind(&config::state()?, admin::SOCKET)?;
+        let listener =
+            tokio::task::spawn_blocking(|| ipc::bind(&config::state()?, admin::SOCKET)).await??;
         let signals = cfg!(unix) || foreground.is_some();
         let mesh = async {
             if let Some(daemon) = foreground {
@@ -261,13 +279,19 @@ async fn run(
     let Daemon {
         mesh,
         name,
+        dashboard,
         server,
         invitation,
         ca,
     } = daemon;
     let socket = if name.is_some() {
-        let dir = config::session_dir()?;
-        Some((ipc::bind(&dir, tunnel::SOCKET)?, dir))
+        Some(
+            tokio::task::spawn_blocking(|| -> Result<_> {
+                let dir = config::session_dir()?;
+                Ok((ipc::bind(&dir, tunnel::SOCKET)?, dir))
+            })
+            .await??,
+        )
     } else {
         None
     };
@@ -304,7 +328,7 @@ async fn run(
     };
     let authority = host.as_ref().map(|(_, _, authority)| authority.as_ref());
     let endpoint = relay::endpoint(key.clone(), &mesh, authority, ca, alpns).await?;
-    report!("endpoint id={}", endpoint.id());
+    log::info!("endpoint id={}", endpoint.id());
     if let Some(token) = invitation {
         tokio::select! {
             _ = stop.cancelled() => return Ok(()),
@@ -321,6 +345,7 @@ async fn run(
         workers.spawn(relay::serve(
             bind,
             tls,
+            dashboard,
             mesh.clone(),
             authority.clone(),
             endpoint.clone(),
@@ -397,7 +422,7 @@ async fn run(
     stop.cancel();
     while let Some(done) = workers.join_next().await {
         if let Err(e) = done? {
-            report!("stopping: {e}");
+            log::info!("stopping: {e}");
         }
     }
     endpoint.close().await;
@@ -438,7 +463,7 @@ async fn accept(
                         }
                     }.await;
                     if let Err(e) = result {
-                        report!("incoming: {e}");
+                        log::info!("incoming: {e}");
                     }
                 });
             }

@@ -1,6 +1,9 @@
 # For a service, uncomment one role. Name a server only to run a peer too.
 # daemon: {mode: server}
 # daemon: {mode: connect, name: alpha}
+# Optional: /dashboard on the server's HTTPS port. Replace the credentials.
+# dashboard:
+#   auth: {username: "admin", password: "replace-with-a-long-random-password"}
 server:
   bind: "0.0.0.0:8443"
   public_url: "https://server:8443"

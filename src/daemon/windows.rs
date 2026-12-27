@@ -52,10 +52,10 @@ use windows_sys::{
 };
 use zeroize::Zeroizing;
 
-use super::{Exit, Registration, SERVICE_LOG, environment};
+use super::{Exit, Registration, environment};
 use crate::windows::{Security, account, sid, wide};
 
-fn log(message: &str) {
+pub(crate) fn log(message: &str) {
     unsafe {
         let log = RegisterEventSourceW(null(), w!("herdrd"));
         if !log.is_null() {
@@ -509,7 +509,6 @@ fn status(state: ServiceState, exit_code: ServiceExitCode) -> ServiceStatus {
 }
 
 fn service_main(args: Vec<OsString>) {
-    let _ = SERVICE_LOG.set(log);
     let stop = CancellationToken::new();
     let signal = stop.clone();
     let channel = Arc::new(OnceLock::<ServiceStatusHandle>::new());

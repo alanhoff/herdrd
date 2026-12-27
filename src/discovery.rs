@@ -161,7 +161,7 @@ impl Directory {
             self.publish(&table);
             self.authority.activate();
         }
-        report!("discovery active at {}", self.mesh.primary());
+        log::info!("discovery active at {}", self.mesh.primary());
         let mut clock = interval(Duration::from_secs(1));
         let mut addr = endpoint.watch_addr();
         loop {
@@ -224,7 +224,7 @@ impl Directory {
             updates = self.updates.subscribe();
             self.publish(&table);
         }
-        report!("joined id={id}");
+        log::info!("joined id={id}");
         loop {
             tokio::select! {
                 update = updates.recv() => {
@@ -341,7 +341,7 @@ async fn session(
                     Frame::Roster(roster) => {
                         roster.validate(&mesh.origins, endpoint.id(), name)?;
                         ensure!(&roster.relay == origin, "unexpected control origin");
-                        report!("roster members={} rebuilding={}", roster.members.len(), roster.rebuilding);
+                        log::info!("roster members={} rebuilding={}", roster.members.len(), roster.rebuilding);
                         routes.send_replace(Some(roster));
                         *attempt = 0;
                         if !joined {
@@ -393,7 +393,7 @@ pub async fn follow(
             .as_ref()
             .is_some_and(|v| v.revoked.contains(&endpoint.id()))
         {
-            report!("control: device revoked");
+            log::info!("control: device revoked");
             for relay in &mesh.origins {
                 endpoint.remove_relay(relay).await;
             }
@@ -405,7 +405,7 @@ pub async fn follow(
         }
         let delay = retry(attempt, rand::random());
         attempt = attempt.saturating_add(1);
-        report!("control: {e}; reconnecting in {delay:?}");
+        log::info!("control: {e}; reconnecting in {delay:?}");
         tokio::select! {
             _ = stop.cancelled() => break,
             _ = sleep(delay) => (),

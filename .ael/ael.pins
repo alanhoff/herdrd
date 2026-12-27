@@ -598,7 +598,7 @@
         },
         "crate::windows::pipes::upload": {
           "file": "src/windows.rs",
-          "signature_hash": "46ac14f0d86f3d85fc5ddfde0c545cbfe4257c66c7e6151c87f53a0ab100881c"
+          "signature_hash": "7c67c647307cbba3bc6899e8436c775bf310d40b528fffd025a3aec229845317"
         },
         "crate::windows::private_dir": {
           "file": "src/windows.rs",
@@ -726,7 +726,7 @@
         },
         "crate::relay::serve": {
           "file": "src/relay.rs",
-          "signature_hash": "354d723b31dd57333dc388fd9d9c3858c5c7ef9175109f461ba1c8041587914d"
+          "signature_hash": "a6353b571f529d1a704178bda299305ad7a73442d70a8d840ed5eee7e9b7f281"
         }
       }
     },
@@ -806,7 +806,7 @@
       "signatures": {
         "crate::tunnel::Peer::dial": {
           "file": "src/tunnel.rs",
-          "signature_hash": "e9f8b19402781a05d3f8213e387b12d3637a791098ee7636046576ac67c2d92e"
+          "signature_hash": "67ec8c9c0e64f13a6b1eae113ace91fb5dc485351fde25272f0b4627eaa8429c"
         },
         "crate::tunnel::Peer::listen": {
           "file": "src/tunnel.rs",

@@ -1,0 +1,9 @@
+{
+  "name": "herdrd",
+  "id": "dev.herdr.herdrd.web",
+  "version": "0.1.0",
+  "nsh": "0.11.1",
+  "appearance": "dark",
+  "web": { "base": "/dashboard/" },
+  "entry": "web/App.tsx"
+}

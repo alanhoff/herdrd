@@ -82,12 +82,13 @@ fn unit() -> Result<(PathBuf, Option<String>, Registration)> {
                 path.display()
             );
             let contents = fs::read_to_string(&path)?;
+            let expected = exec_start()?;
             ensure!(
                 contents.starts_with(OWNER)
                     && contents
                         .lines()
-                        .any(|line| line.starts_with("ExecStart=\"/")
-                            && line.ends_with("\" daemon run")),
+                        .filter(|line| line.starts_with("ExecStart="))
+                        .eq([expected.as_str()]),
                 "refusing unmanaged unit {}",
                 path.display()
             );
@@ -151,13 +152,18 @@ fn quoted(value: &str) -> String {
     )
 }
 
-pub(super) fn setup() -> Result<()> {
-    let (path, old, registration) = unit()?;
+fn exec_start() -> Result<String> {
     let exe = env::current_exe()?;
     let executable =
         quoted(exe.to_str().context("executable path must be UTF-8")?).replace('$', "$$");
+    Ok(format!("ExecStart={executable} daemon run"))
+}
+
+pub(super) fn setup() -> Result<()> {
+    let (path, old, registration) = unit()?;
     let mut unit = format!(
-        "{OWNER}[Unit]\nDescription=herdrd\nStartLimitIntervalSec=0\n\n[Service]\nType=exec\nExecStart={executable} daemon run\n"
+        "{OWNER}[Unit]\nDescription=herdrd\nStartLimitIntervalSec=0\n\n[Service]\nType=exec\n{}\n",
+        exec_start()?
     );
     for (key, value) in environment()? {
         unit.push_str(&format!(

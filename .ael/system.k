@@ -174,8 +174,8 @@ ael.Interface("local_pipe") {
     title = "Local pipe"
     mechanism = "stream"
     compatibility = "herdr-core 0.1.23 Unix and Windows via, default remote session"
-    statement = "hc appends its single connection shell-line argument to herdrd wrap HEX_ID. Match the exact pinned Unix request, never execute or forward it. wrap writes the 32 raw ID bytes to the account and session Unix socket or local Windows named pipe. On Windows use herdrd.exe and a private random second pipe for stdin so stdout closes independently. Daemon returns byte 0x02 after remote readiness. Invalid request, denied route or setup error closes without success; wrap exits nonzero."
-    description = "After success only opaque stdin/stdout bytes, no banners, logs, PTY, credentials or further framing. Input EOF closes the input direction; drain replies to stdout. Output EOF ends wrap. A broken pipe ends that request."
+    statement = "hc appends one connection shell-line argument to the via target. Match the exact pinned Unix request on either platform; never execute or forward it. wrap writes 32 raw EndpointId bytes to the account and session Unix socket or local Windows named pipe. After a route check on Windows the daemon creates another private pipe, writes a random 16-byte raw nonce on the first pipe and waits for wrap to open the second using the nonce's lowercase hex suffix. Both pipes are local-only, scoped to the account SID and session, with owner verification."
+    description = "Within the same setup deadline the daemon dials the peer and rechecks authorization. Only after remote readiness return byte 0x02 on the original connection. Invalid request, denied route or setup error closes without success; wrap exits nonzero. After READY only opaque hc bytes: stdin on the Windows second pipe or Unix write half, stdout on the original connection. Input EOF closes only the input direction; drain replies to stdout. Output EOF ends wrap. A broken pipe ends that request."
 }
 ael.Interface("peer_pipe") {
     title = "Peer pipe"
@@ -188,7 +188,7 @@ ael.Interface("peer_pipe") {
 ael.Interface("machines") {
     title = "Machines"
     mechanism = "api"
-    statement = "Local argv only: hc machine ls --json returns machines[]; compare name, via and target. hc machine add --name NAME --via 'herdrd wrap HEX_ID' passes target as one argument. hc machine rm NAME forgets it. Nonzero, timeout or invalid output is not success; list failure is never an empty registry."
+    statement = "Local argv only: hc machine ls --json returns machines[]; compare name, via and target. hc machine add --name NAME --via TARGET passes one target argument: 'herdrd wrap HEX_ID' on Unix or 'herdrd.exe wrap HEX_ID' on Windows. hc machine rm NAME forgets it. Nonzero, timeout or invalid output is not success; list failure is never an empty registry."
 }
 ael.Interface("enroll") {
     title = "Enrollment"
@@ -210,7 +210,7 @@ ael.Interface("echo") {
 
 ael.Component("app") {
     title = "App"
-    statement = "CLI and task supervisor. Compose discovery, relay and optional peer at the entry point. Own native service registration, the config watcher, one Iroh accept loop and dispatch of completed ALPNs."
+    statement = "CLI and task supervisor. Compose discovery, relay and optional peer at the entry point. Own native service registration, the config watcher, one Iroh accept loop and dispatch of completed ALPNs. At startup choose stderr or the native service log as the sink for herdrd diagnostics. Workers emit through the log crate without importing the application."
     uses = [_config, _relay, _roster, _discovery, _registry, _tunnel, _admin, _access, _health]
     satisfies = [ref.requirement("server_roles"), ref.requirement("join_once"), ref.requirement("service")]
 }
@@ -223,7 +223,7 @@ ael.Component("config") {
 ael.Component("relay") {
     title = "Relay"
     statement = "Own verified TLS bootstrap client and server, relay access hook, listener and private endpoint construction. Route encrypted packets, never inspect core bytes."
-    uses = [_config, _access]
+    uses = [_config, _access, ref.component("web")]
     forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, _discovery, _app]
     implements = [ref.interface("origin"), ref.interface("enroll")]
     satisfies = [ref.requirement("transport"), ref.requirement("qad")]
@@ -285,6 +285,7 @@ ael.Component("admin") {
 
 ael.Config(_config, "settings") {
     title = "Settings"
+    description = "The optional dashboard shares server.bind and TLS. Only explicit dashboard.auth: false disables authentication; otherwise require a nonempty username without a colon and a nonempty password."
     statement = "Read YAML from XDG_CONFIG_HOME/herdrd/config.yaml or ~/.config/herdrd/config.yaml (APPDATA/herdrd/config.yaml on Windows). CLI bind, url and credentials override file settings. Resolve server.bind, public_url, secret_file, tls_cert, tls_key, enrollment, policy and cluster_dir, peer.url and either secret_file or invite_file, optional ca_cert and additional relays. Only a service uses daemon.mode and daemon.name. Require a connect name; only an explicit server name enables a hub. Validate every origin, require invitation mode for policy and reject invalid selectors."
 }
 ael.State(_config, "key") {
@@ -349,6 +350,7 @@ ael.Operation(_relay, "serve") {
     title = "Serve"
     interface = ref.interface("origin")
     statement = "Bind TLS with configured cert/key; expose server key's public ID on authenticated bootstrap and Iroh RelayService at public_url. Require native Authorization bearer header at AccessControl. Bound incoming handshakes."
+    calls = [ref.component("web").operation("serve")]
     effects = ["io"]
     errors = { Bind = "Invalid TLS or bind failure stops startup.", Denied = "Deny bad credentials without divulging secret or bootstrap ID." }
 }

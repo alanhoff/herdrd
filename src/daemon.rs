@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::ErrorKind,
     process::ExitCode,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -20,7 +20,8 @@ use crate::{Cli, Daemon, admin, config};
 #[cfg_attr(windows, path = "daemon/windows.rs")]
 mod native;
 
-pub static SERVICE_LOG: OnceLock<fn(&str)> = OnceLock::new();
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use native::log;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -135,10 +136,8 @@ pub fn command(command: Command) -> Result<ExitCode> {
         #[cfg(unix)]
         Command::Run => {
             account()?;
-            #[cfg(target_os = "macos")]
-            let _ = SERVICE_LOG.set(native::log);
             if let Err(error) = service(CancellationToken::new()) {
-                report!("service: {error}");
+                log::info!("service: {error}");
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -210,7 +209,7 @@ pub async fn supervise(
         {
             let mut state = live.lock().unwrap();
             if state.service.as_ref() != Some(&info) {
-                report!(
+                log::info!(
                     "config: {}{}{}",
                     info["config"].as_str().unwrap(),
                     info["config_error"]
@@ -278,7 +277,7 @@ pub async fn supervise(
             }
         };
         if active.is_some() {
-            report!("valid configuration change; restarting service");
+            log::info!("valid configuration change; restarting service");
             break Exit::Restart;
         }
         info["config"] = json!("valid");
@@ -302,7 +301,7 @@ pub async fn supervise(
     shutdown.cancel();
     while let Some(done) = mesh.join_next().await {
         if let Err(error) = done? {
-            report!("stopping: {error}");
+            log::info!("stopping: {error}");
         }
     }
     Ok(exit)

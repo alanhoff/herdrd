@@ -1,6 +1,17 @@
+FROM scratch AS nsh-amd64
+ADD --checksum=sha256:2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5 https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-linux-x86_64.tar.gz /cli.tar.gz
+FROM scratch AS nsh-arm64
+ADD --checksum=sha256:e5e0d2682134d42f060d3e081e18db92f96632b795269995d5ddeb85867a2e23 https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-linux-arm64.tar.gz /cli.tar.gz
+FROM nsh-${TARGETARCH} AS nsh
+ADD --checksum=sha256:ff93fe790e0443219fe157598dee6bf35bc5cd7c7b6cfbd9a352f2ad72d613f3 https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-web.tar.gz /web.tar.gz
+
 FROM rust:1.96.1-slim-trixie AS build
 WORKDIR /app
-COPY Cargo.toml Cargo.lock ./
+RUN --mount=from=nsh,target=/nsh \
+    tar -xzf /nsh/cli.tar.gz -C /usr/local --strip-components=1 nsh/bin/nsh \
+    && tar -xzf /nsh/web.tar.gz -C /usr/local --strip-components=1
+COPY Cargo.toml Cargo.lock build.rs nsh.json ./
+COPY web ./web
 COPY src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \

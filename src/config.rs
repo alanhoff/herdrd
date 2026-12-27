@@ -9,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use data_encoding::BASE64;
 use iroh::{RelayUrl, SecretKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use serde::Deserialize;
@@ -19,10 +20,42 @@ use crate::roster::Policy;
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub daemon: Option<Selector>,
+    pub dashboard: Option<Dashboard>,
     pub server: Server,
     pub peer: Peer,
     pub ca_cert: Option<PathBuf>,
     pub relays: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dashboard {
+    #[serde(deserialize_with = "dashboard_auth")]
+    pub auth: Option<blake3::Hash>,
+}
+
+fn dashboard_auth<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<blake3::Hash>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, deny_unknown_fields)]
+    enum Auth {
+        Flag(bool),
+        Credentials { username: String, password: String },
+    }
+
+    match Auth::deserialize(deserializer)? {
+        Auth::Flag(false) => Ok(None),
+        Auth::Credentials { username, password }
+            if !username.trim().is_empty()
+                && !username.contains(':')
+                && !password.trim().is_empty() =>
+        {
+            let encoded = BASE64.encode(format!("{username}:{password}").as_bytes());
+            Ok(Some(blake3::hash(encoded.as_bytes())))
+        }
+        _ => Err(serde::de::Error::custom("invalid dashboard.auth")),
+    }
 }
 
 #[derive(Deserialize)]

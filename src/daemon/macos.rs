@@ -14,7 +14,7 @@ use super::{Registration, account, environment};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 
-pub(super) fn log(message: &str) {
+pub(crate) fn log(message: &str) {
     static LOG: OnceLock<oslog::OsLog> = OnceLock::new();
     LOG.get_or_init(|| oslog::OsLog::new("dev.herdr.herdrd", "daemon"))
         .default(message);
@@ -47,6 +47,17 @@ fn sudo(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn arguments() -> Result<Vec<String>> {
+    Ok(vec![
+        env::current_exe()?
+            .to_str()
+            .context("invalid executable path")?
+            .into(),
+        "daemon".into(),
+        "run".into(),
+    ])
+}
+
 fn lookup() -> Result<LaunchDaemon> {
     let user = account()?;
     let label = format!("dev.herdr.herdrd.{}", unsafe { libc::geteuid() });
@@ -62,10 +73,7 @@ fn lookup() -> Result<LaunchDaemon> {
             ensure!(
                 job.label == label
                     && job.user_name == user
-                    && job
-                        .program_arguments
-                        .get(1..)
-                        .is_some_and(|args| args == ["daemon", "run"]),
+                    && job.program_arguments == arguments()?,
                 "refusing foreign LaunchDaemon at {path}"
             );
             Some(job)
@@ -146,14 +154,7 @@ pub(super) fn setup() -> Result<()> {
     let job = Job {
         label: service.label,
         user_name: account()?,
-        program_arguments: vec![
-            env::current_exe()?
-                .to_str()
-                .context("invalid executable path")?
-                .into(),
-            "daemon".into(),
-            "run".into(),
-        ],
+        program_arguments: arguments()?,
         environment_variables: vars,
         keep_alive: true,
         throttle_interval: 5,
