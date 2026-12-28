@@ -334,7 +334,10 @@ test("B12 · verification longer than 60 seconds restarts at first unverified of
 
 async function copy(page:Page,name:string) {
   await peerLinks();
-  await button(page,"Copy "+name+" to machine").click();
+  await button(page,"Refresh").click();
+  const source=button(page,"Copy "+name+" to machine");
+  await expect(source).toBeEnabled({timeout:35000});
+  await source.click();
   await page.getByRole("combobox",{name:"Destination machine"}).click();
   await page.getByRole("option",{name:"bravo",exact:true}).click({timeout:20000});
   await button(page,"Copy to bravo").click();

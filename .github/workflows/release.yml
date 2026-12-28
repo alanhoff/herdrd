@@ -59,10 +59,10 @@ jobs:
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.11.1"
-          components: web
       - name: Install Native Shell browser toolchain
         shell: bash
         run: |
+          nsh component add web
           rustup target add wasm32-unknown-unknown
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             brew list llvm >/dev/null || brew install llvm
