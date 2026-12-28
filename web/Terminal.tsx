@@ -85,6 +85,7 @@ export function Viewer(props: { client: Workspace; tab: TabRef; active:boolean; 
   }
   let terminal: TerminalRef | undefined;
   let cols = 0, rows = 0;
+  let display = {cols:0,rows:0};
   let tokenValue = "", last = 0, batch = 0, generation = 0;
   let cursorMode = false, tail = "";
   let ws: WebSocket | undefined;
@@ -151,6 +152,8 @@ export function Viewer(props: { client: Workspace; tab: TabRef; active:boolean; 
       if(replaced) interactive.set(false);
       pid=record.pid;
       observed.set(interactive() ? undefined : {cols:record.cols,rows:record.rows});
+      // Native Shell applies a larger grid asynchronously. A full repaint on the old grid scrolls away the first rows.
+      if (!interactive() && (display.cols < record.cols || display.rows < record.rows)) return;
       const session = client.stream();
       ws = session;
       last = Date.now();
@@ -212,7 +215,9 @@ export function Viewer(props: { client: Workspace; tab: TabRef; active:boolean; 
     } finally { if (round === attempt) opening = false; }
   }
   function resize(grid: {cols:number;rows:number}) {
-    if (observed() || !grid.cols || !grid.rows) return;
+    if (!grid.cols || !grid.rows) return;
+    display = grid;
+    if (observed()) { void open(); return; }
     if (cols === grid.cols && rows === grid.rows) return;
     cols = grid.cols;
     rows = grid.rows;

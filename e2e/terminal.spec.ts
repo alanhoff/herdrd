@@ -1,5 +1,5 @@
 import {test,expect} from "./fixtures";
-import {button, control, field, hc, lab, recorder, shot, tab} from "./helpers";
+import {button, control, field, lab, recorder, shot, tab} from "./helpers";
 import {json, proxy} from "./proxy";
 
 test("B09 · exact byte order, alternate screen, split cursor mode, Unicode, IME and clipboard",async({page,context})=>{
@@ -228,20 +228,10 @@ for(const outage of [5000,60000]) test("B08 · restore Observe after socket loss
   await expect.poll(r.bytes).toBe("once");
   const start=Date.now();
   route.interrupt(outage);
-  let repaint="";
-  route.fromHub=(link,data)=>{
-    if(link.kind==="viewer" && Buffer.isBuffer(data)) repaint+=data.toString();
-    return true;
-  };
   await expect(button(page,"Retry now")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(button(page,"Take control")).toBeVisible({timeout:outage+30000});
-  await expect(page.getByRole("button",{name:/READY/})).toBeVisible().catch(error=>{
-    const {cols,rows}=r.facts();
-    const {text}=hc(r.machine,["read",r.terminal,"--lines","0"]);
-    console.log("Missing READY",{cols,rows,core:text.includes("READY"),viewer:repaint.includes("READY"),length:repaint.length});
-    throw error;
-  });
+  await expect(page.getByRole("button",{name:/READY/})).toBeVisible();
   const restored=Date.now()-route.until;
   console.log("alpha disconnected / attempts / restored ms",outage,route.refused,restored);
   expect(route.refused).toBeGreaterThan(0);
