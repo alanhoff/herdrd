@@ -145,11 +145,18 @@ test("B12 · repeated final range and lost publish acknowledgement do not append
 test("B12 · corrupt wire range, reject changed source and substituted staging",async({page})=>{
   const {file,name,dest}=await source();
   const route=await proxy(page);
-  let sent=0,fault=0;
+  let sent=0,fault=0,cancel="",rejection="";
   route.fromBrowser=(link,data)=>{
+    const request=json(data);
+    if(request.action==="transfer.cancel") cancel=request.id;
     if(link.kind==="transfer" && Buffer.isBuffer(data) && ++sent===2) {
       data[0]^=1;fault++;
     }
+    return true;
+  };
+  route.fromHub=(_,data)=>{
+    const reply=json(data);
+    if(cancel && reply.id===cancel) rejection=reply.error;
     return true;
   };
   await open(page,"Files");
@@ -177,6 +184,7 @@ test("B12 · corrupt wire range, reject changed source and substituted staging",
   await resume(page,name,file);
   await expect(row(page,name)).toContainText(/Staging file changed/);
   await action(page,name,"Cancel transfer").click();
+  await expect.poll(()=>rejection).toContain("Staging file changed");
   await expect(page.getByText(/Staging file changed/).first()).toBeVisible();
   expect(await readFile(stage,"utf8")).toBe("unrelated");
   expect(existsSync(dest)).toBe(false);
@@ -334,10 +342,7 @@ test("B12 · verification longer than 60 seconds restarts at first unverified of
 
 async function copy(page:Page,name:string) {
   await peerLinks();
-  await button(page,"Refresh").click();
-  const source=button(page,"Copy "+name+" to machine");
-  await expect(source).toBeEnabled({timeout:35000});
-  await source.click();
+  await button(page,"Copy "+name+" to machine").click();
   await page.getByRole("combobox",{name:"Destination machine"}).click();
   await page.getByRole("option",{name:"bravo",exact:true}).click({timeout:20000});
   await button(page,"Copy to bravo").click();
@@ -436,9 +441,15 @@ test("B12 · "+sessionEnd+" pauses a copy, sign in and explicitly resume",async(
 
 test("B12 · reject a changed machine source and release only owned staging",async({page})=>{
   const {name,file,dest}=await source(12*MiB+33,"alpha");
+  let listings=0;
+  page.on("websocket",socket=>socket.on("framesent",({payload})=>{
+    if(json(payload).action==="browse") listings++;
+  }));
   await open(page,"Files");
   await copy(page,name);
   await action(page,name,"Pause").click();
+  console.log("Source folder reads on reconnect",listings);
+  expect(listings).toBeLessThanOrEqual(2);
   await expect(action(page,name,"Resume")).toBeEnabled();
   const checkpoint=await manifest(name);
   const stage=join(lab().root,"bravo",".herdrd-"+checkpoint.id+".part");

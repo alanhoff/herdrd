@@ -116,12 +116,13 @@ export function transfers(client: Workspace) {
       const result=await client.call<Job[]>("transfer.list");
       if(disposed) return;
       const current=jobs();
+      let published=false;
       const next=result.map(j=>{
         const previous=current.find(o=>o.id===j.id);
         if(j.phase==="blocked") { controllers.get(j.id)?.abort(); release(j.id);return j; }
         if(previous && controllers.has(j.id)) return previous;
-        if(previous?.phase!==j.phase && j.phase==="complete") {
-          revision.update(n=>n+1);
+        if(previous && previous.phase!==j.phase && j.phase==="complete") {
+          published=true;
           release(j.id);
         }
         if(previous?.saved) j.saved=true;
@@ -132,6 +133,7 @@ export function transfers(client: Workspace) {
         else if(!next.some(j=>j.id===job.id)) release(job.id);
       }
       jobs.set(next);
+      if(published) revision.update(n=>n+1);
     } catch(e) { if(client.online()) error.set(message(e)); }
     finally {polling=false;}
   }

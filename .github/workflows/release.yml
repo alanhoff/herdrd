@@ -93,6 +93,8 @@ jobs:
           cargo build --release --locked --target "$TARGET"
       - name: Exercise native dashboard terminals and transfers
         if: matrix.platform == 'linux-x64-gnu' || runner.os == 'macOS' || runner.os == 'Windows'
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         shell: bash
         run: |
           mkdir -p target/release
@@ -109,7 +111,7 @@ jobs:
           curl -fsSL "https://releases.herdr.dev/core/0.1.23/herdr-core-$archive" -o "$archive"
           [[ "$(openssl dgst -sha256 "$archive" | awk '{print $NF}')" == "$digest" ]]
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            unzip -q "$archive" herdr-core.exe 'conpty/*' -d target/release
+            "$PYTHON" -m zipfile -e "$archive" target/release
             cp target/release/{herdr-core,hc}.exe
             cp "target/$TARGET/release/herdrd.exe" target/release
             export PATH="$PWD/target/release:/usr/bin:$PATH"
@@ -125,7 +127,7 @@ jobs:
             e2e/node_modules/.bin/playwright install-deps chromium
           fi
           e2e/node_modules/.bin/playwright install --no-shell chromium
-          python3 e2e/lab.py --native
+          "$PYTHON" e2e/lab.py --native
       - name: Package Unix binary
         if: needs.version.outputs.tag && runner.os != 'Windows'
         run: tar -czf "$ASSET.tar.gz" -C "target/$TARGET/release" herdrd
