@@ -11,15 +11,19 @@ use serde::{Deserialize, Serialize};
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 pub const GRACE: Duration = Duration::from_secs(30);
 
-pub fn valid_name(name: &str) -> bool {
-    // hc 0.1.23 reserves terminal-shaped names, including compact IDs like t1b.
-    let terminal = name.strip_prefix('t').is_some_and(|rest| {
-        rest.starts_with(|c: char| matches!(c, '1'..='9'))
+pub fn terminal_id(id: &str) -> bool {
+    id.strip_prefix('t').is_some_and(|rest| {
+        rest.len() <= 32
+            && rest.starts_with(|c: char| matches!(c, '1'..='9'))
             && rest
                 .bytes()
                 .all(|c| b"0123456789bcdfghjkmnpqrstvwxyz".contains(&c))
-    });
-    !terminal
+    })
+}
+
+pub fn valid_name(name: &str) -> bool {
+    // hc reserves terminal-shaped names, including compact IDs like t1b.
+    !terminal_id(name)
         && name.len() <= 32
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name

@@ -1,5 +1,133 @@
 {
   "entities": {
+    "requirement.browser_design": {
+      "verifier_files": {
+        "e2e/responsive.spec.ts": {
+          "content_hash": "92427f809c171bf3daf9b3b9ffbc011b6dc367ba2271c3efc457ff64ee474eab"
+        },
+        "e2e/workflows.spec.ts": {
+          "content_hash": "a2f06922c767ae63e4bd43fe29870c2a5904536e17ffc052f82b94d614a35038"
+        }
+      }
+    },
+    "requirement.browser_e2e": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/agents.spec.ts": {
+          "content_hash": "28f75734d96a73796c05e44aac8aa267599445d63466bfd607b47eaccb8260fd"
+        },
+        "e2e/faults.spec.ts": {
+          "content_hash": "0b78144717ef9f2efbf94876d614d55860d383facbe30d79ba76025b2b940c04"
+        },
+        "e2e/files.spec.ts": {
+          "content_hash": "5d7357c8ba4c7e598f0ba30d8e4dd0424d3baf696199daa1373a1c3b0c642a3f"
+        },
+        "e2e/machines.spec.ts": {
+          "content_hash": "21de871a70ec8d3b973fe1a829174986b5e9f6fb77de5a342a139a61614f4631"
+        },
+        "e2e/mesh.spec.ts": {
+          "content_hash": "dc799d2261ca1e6f7e363a6be6aa115630eeeba83e631080ac905b2fc1b51cb9"
+        },
+        "e2e/programs.spec.ts": {
+          "content_hash": "b9d84bc17781d7b403b0ab9ad8b02ec0de6ac05ec38d5bf0811107e746630f80"
+        },
+        "e2e/recovery.spec.ts": {
+          "content_hash": "737d4dde53e83d7427db7e3943bd1ceb86472f19bfb7849153d9fb55bb57b052"
+        },
+        "e2e/responsive.spec.ts": {
+          "content_hash": "92427f809c171bf3daf9b3b9ffbc011b6dc367ba2271c3efc457ff64ee474eab"
+        },
+        "e2e/terminal.spec.ts": {
+          "content_hash": "02a588d8c437d62357774cadddda621f0fad3049ba94642b5d181d962518ca4f"
+        },
+        "e2e/workflows.spec.ts": {
+          "content_hash": "a2f06922c767ae63e4bd43fe29870c2a5904536e17ffc052f82b94d614a35038"
+        }
+      }
+    },
+    "requirement.browser_files": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/files.spec.ts": {
+          "content_hash": "5d7357c8ba4c7e598f0ba30d8e4dd0424d3baf696199daa1373a1c3b0c642a3f"
+        },
+        "e2e/recovery.spec.ts": {
+          "content_hash": "737d4dde53e83d7427db7e3943bd1ceb86472f19bfb7849153d9fb55bb57b052"
+        }
+      }
+    },
+    "requirement.browser_programs": {
+      "verifier_files": {
+        "e2e/faults.spec.ts": {
+          "content_hash": "0b78144717ef9f2efbf94876d614d55860d383facbe30d79ba76025b2b940c04"
+        },
+        "e2e/machines.spec.ts": {
+          "content_hash": "21de871a70ec8d3b973fe1a829174986b5e9f6fb77de5a342a139a61614f4631"
+        },
+        "e2e/programs.spec.ts": {
+          "content_hash": "b9d84bc17781d7b403b0ab9ad8b02ec0de6ac05ec38d5bf0811107e746630f80"
+        }
+      }
+    },
+    "requirement.browser_terminal": {
+      "verifier_files": {
+        "e2e/machines.spec.ts": {
+          "content_hash": "21de871a70ec8d3b973fe1a829174986b5e9f6fb77de5a342a139a61614f4631"
+        },
+        "e2e/mesh.spec.ts": {
+          "content_hash": "dc799d2261ca1e6f7e363a6be6aa115630eeeba83e631080ac905b2fc1b51cb9"
+        },
+        "e2e/programs.spec.ts": {
+          "content_hash": "b9d84bc17781d7b403b0ab9ad8b02ec0de6ac05ec38d5bf0811107e746630f80"
+        },
+        "e2e/terminal.spec.ts": {
+          "content_hash": "02a588d8c437d62357774cadddda621f0fad3049ba94642b5d181d962518ca4f"
+        }
+      }
+    },
+    "requirement.browser_workflows": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/agents.spec.ts": {
+          "content_hash": "28f75734d96a73796c05e44aac8aa267599445d63466bfd607b47eaccb8260fd"
+        },
+        "e2e/faults.spec.ts": {
+          "content_hash": "0b78144717ef9f2efbf94876d614d55860d383facbe30d79ba76025b2b940c04"
+        },
+        "e2e/workflows.spec.ts": {
+          "content_hash": "a2f06922c767ae63e4bd43fe29870c2a5904536e17ffc052f82b94d614a35038"
+        }
+      }
+    },
+    "requirement.dashboard": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/integration.spec.ts": {
+          "content_hash": "21c0d7c7c0f17d13266ed612dad6cd576d695663a7de9c84a4f9ec5363b07a9c"
+        }
+      }
+    },
+    "requirement.dashboard_operations": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/machines.spec.ts": {
+          "content_hash": "21de871a70ec8d3b973fe1a829174986b5e9f6fb77de5a342a139a61614f4631"
+        },
+        "e2e/mesh.spec.ts": {
+          "content_hash": "dc799d2261ca1e6f7e363a6be6aa115630eeeba83e631080ac905b2fc1b51cb9"
+        }
+      }
+    },
     "requirement.devices": {
       "verifier_symbols": {
         "crate::access::empty_credentials_never_authorize": {
@@ -127,6 +255,25 @@
         }
       }
     },
+    "invariant.browser_no_replay": {
+      "verifier_files": {
+        "e2e/access.spec.ts": {
+          "content_hash": "e91068ab511d36408d111f136a22156d6bad9ce5326087448bc2351e0f806e95"
+        },
+        "e2e/faults.spec.ts": {
+          "content_hash": "0b78144717ef9f2efbf94876d614d55860d383facbe30d79ba76025b2b940c04"
+        },
+        "e2e/mesh.spec.ts": {
+          "content_hash": "dc799d2261ca1e6f7e363a6be6aa115630eeeba83e631080ac905b2fc1b51cb9"
+        },
+        "e2e/recovery.spec.ts": {
+          "content_hash": "737d4dde53e83d7427db7e3943bd1ceb86472f19bfb7849153d9fb55bb57b052"
+        },
+        "e2e/terminal.spec.ts": {
+          "content_hash": "02a588d8c437d62357774cadddda621f0fad3049ba94642b5d181d962518ca4f"
+        }
+      }
+    },
     "invariant.identity": {
       "verifier_symbols": {
         "proof::outage_peer": {
@@ -151,6 +298,16 @@
           "file": "proof.py",
           "signature_hash": "fff14e32adeb76ed2cd0a25a2085b2c6bb52068eae0621dc09384c1d79eadad6",
           "body_hash": "d593fc8fd9f33b32eec8f77aba7ae3d305ae84e7768445ebc82248c2779c4e75"
+        }
+      }
+    },
+    "measure.browser_delay": {
+      "verifier_files": {
+        "e2e/mesh.spec.ts": {
+          "content_hash": "dc799d2261ca1e6f7e363a6be6aa115630eeeba83e631080ac905b2fc1b51cb9"
+        },
+        "e2e/terminal.spec.ts": {
+          "content_hash": "02a588d8c437d62357774cadddda621f0fad3049ba94642b5d181d962518ca4f"
         }
       }
     },
@@ -211,6 +368,18 @@
         "crate::roster::Table": {
           "file": "src/roster.rs",
           "signature_hash": "65bceeb0a111268912600359a3892de9045238a50dc135d3cc0faf9ed4d1fcaa"
+        }
+      }
+    },
+    "interface.browser_stream": {
+      "signatures": {
+        "crate::dashboard::stream::Workspace::serve": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "53b26f8220cd612bfd08d3e75ba127048dacb4c781099d63dfaa1ffc7c696096"
+        },
+        "crate::dashboard::stream::register": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "1416152bf8a7e0ae44b050fc1ea2596346b9762e5fe6a1a3159e429e1e5db8ac"
         }
       }
     },
@@ -350,6 +519,22 @@
         }
       }
     },
+    "state.registry::bindings": {
+      "signatures": {
+        "crate::registry::Bindings": {
+          "file": "src/registry.rs",
+          "signature_hash": "599289731c423699e1520d90fc4480283078faaea68eb95a04f4e5a188bf1651"
+        },
+        "crate::registry::Bindings::mutation": {
+          "file": "src/registry.rs",
+          "signature_hash": "f28afba2db3c8a4a386b8c917cdb74c699c7f74e50130a4668638d4b3ee9ca2e"
+        },
+        "crate::registry::Bindings::observe": {
+          "file": "src/registry.rs",
+          "signature_hash": "0c228fca3773e4588a9e349db9fbd8173160b613d38c2e14fb8312ac74086601"
+        }
+      }
+    },
     "state.registry::owned": {
       "signatures": {
         "crate::registry::Owned": {
@@ -359,6 +544,38 @@
         "crate::registry::save": {
           "file": "src/registry.rs",
           "signature_hash": "404a901b8de0094c97336b54327b76b7fef56b50c97fde8a0b7df6500ec4e5db"
+        }
+      }
+    },
+    "state.web::receipts": {
+      "signatures": {
+        "crate::dashboard::stream::Receipts": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "7b7d9095601fae4cff665c020f9380d52bd835c58333788537dd14c36b2111b9"
+        },
+        "crate::dashboard::stream::Receipts::finish": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "8c8be109d35cb71826a0280dc73ea13c6712eb9a9b35c39f3ea3582ac212a22c"
+        },
+        "crate::dashboard::stream::Receipts::lookup": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "722c9c6ac1d38cb9044d03a344e1a431bf4352078bd79e02d8c56bd895568f10"
+        }
+      }
+    },
+    "state.web::transfers": {
+      "signatures": {
+        "crate::dashboard::transfer::Job": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "1c83242254153507e9651f43f4d2c26532415d7c691f68096d3e56704b9cbb62"
+        },
+        "crate::dashboard::transfer::Jobs::load": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "f20035bea527af2bacbf21a1e8770459df0d1de326e68d9c27c50347f5765599"
+        },
+        "crate::dashboard::transfer::Jobs::save": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "3b794386396798ff5aa19b4f88d0f071d280a9ff5a5cc44a304a60c33e1d416b"
         }
       }
     },
@@ -430,7 +647,7 @@
         },
         "crate::admin::Operator::dispatch": {
           "file": "src/admin.rs",
-          "signature_hash": "bd83cbbedab137061a0817e5b1e17a3f4ba5f03854799be93b7fcc7e9a0a4309"
+          "signature_hash": "7cb15fa2de71c1cec625a784043de795f8549c90f8adece128a5179da5974090"
         },
         "crate::admin::Operator::status": {
           "file": "src/admin.rs",
@@ -438,11 +655,19 @@
         },
         "crate::admin::expiry": {
           "file": "src/admin.rs",
-          "signature_hash": "0fafeb02c07771886ee751e6053f7bf748c9b3073067cdd96c48feb170ec739f"
+          "signature_hash": "8218b4e01964a652751aacdc2aa73ce6b3040ef5f726b68a4ea1f5d3ba2f3716"
         },
         "crate::admin::print_status": {
           "file": "src/admin.rs",
           "signature_hash": "4b88a97ef7f4e11901cc435716b834b27bc0295f59f55962e9635dd46f3e1c15"
+        }
+      }
+    },
+    "operation.app::local_utility": {
+      "signatures": {
+        "crate::main": {
+          "file": "src/main.rs",
+          "signature_hash": "fea4b9115097b82ba3c7ae76bb0d6a381f7e14ff51484c6a021b363211192545"
         }
       }
     },
@@ -682,6 +907,22 @@
         }
       }
     },
+    "operation.registry::pin": {
+      "signatures": {
+        "crate::registry::Bindings::pin": {
+          "file": "src/registry.rs",
+          "signature_hash": "91ce0db778765b0411653c71d2d53f6c462b751c4068c1dc7d8ceb3ccddec006"
+        },
+        "crate::registry::Pin::invalidated": {
+          "file": "src/registry.rs",
+          "signature_hash": "f58adfbe48b32a37ddf2f61dbf65a9897043e5b320d6782144d14b53c1925f9f"
+        },
+        "crate::registry::Pin::valid": {
+          "file": "src/registry.rs",
+          "signature_hash": "cea6b8df7b2120761be3721e08f21b249d365a1eff1517b0c8eb228bdfd0b3e6"
+        }
+      }
+    },
     "operation.registry::sync": {
       "signatures": {
         "crate::registry::machine": {
@@ -690,7 +931,7 @@
         },
         "crate::registry::sync": {
           "file": "src/registry.rs",
-          "signature_hash": "f5a3d4414f7c1501761dd477977cdfb26bb357c24b508d24d24dab76c264b9e8"
+          "signature_hash": "033868dddca01bbf74d03293b9e31a58f476556272c9762289a6ee389b6702a8"
         }
       }
     },
@@ -722,11 +963,11 @@
         },
         "crate::relay::handlers": {
           "file": "src/relay.rs",
-          "signature_hash": "3f9f59f6459425aa482ee93b11097668284849a03b1c7a373d9b391e57c6b775"
+          "signature_hash": "02efce46bdc9fbd08bbdb694e84e4336fa0fc322a0cf73e50d9fe2dbe68bb5fd"
         },
         "crate::relay::serve": {
           "file": "src/relay.rs",
-          "signature_hash": "a6353b571f529d1a704178bda299305ad7a73442d70a8d840ed5eee7e9b7f281"
+          "signature_hash": "eb3b01f5797e6c3581786c0438091436fc158bd6190798bd0c1ad83329dcc8a0"
         }
       }
     },
@@ -787,6 +1028,10 @@
         "crate::roster::Table::snapshot": {
           "file": "src/roster.rs",
           "signature_hash": "bb5dc9432a9b569a4c739f38e74d8c8b479ee589e2ebefb9dcaa43513ac1ea0f"
+        },
+        "crate::roster::terminal_id": {
+          "file": "src/roster.rs",
+          "signature_hash": "1bef4e656805c19beca2f637c2dc10eefc61961b7107446216f1bcdb03815be3"
         },
         "crate::roster::valid_name": {
           "file": "src/roster.rs",
@@ -875,6 +1120,86 @@
         "crate::tunnel::wrap": {
           "file": "src/tunnel.rs",
           "signature_hash": "9f8caed1903c6ef59a142eb404cf6be6173372d023ee64d0aadf7dd454f680e9"
+        }
+      }
+    },
+    "operation.web::control": {
+      "signatures": {
+        "crate::dashboard::core::Core::action": {
+          "file": "src/dashboard/core.rs",
+          "signature_hash": "0a8466e87ac3c5c922cd86c0bea34a46f25ed46453b51e28088a89044286fdc9"
+        },
+        "crate::dashboard::core::Core::call": {
+          "file": "src/dashboard/core.rs",
+          "signature_hash": "e7b15285b402123cf3bc3a31cf8d2aadf19197cfc397a810ab08ca70d67459fc"
+        },
+        "crate::dashboard::core::Core::request": {
+          "file": "src/dashboard/core.rs",
+          "signature_hash": "76688dd56e49fa61d07e1ede74b81bd5bc270c1206f1c21541b284f3df3e1c4b"
+        },
+        "crate::dashboard::stream::Workspace::control": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "c1df8de021bb3603b2996d7909f919a95faa184217b1f3716c439a8e88abe8b4"
+        },
+        "crate::dashboard::stream::Workspace::dispatch": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "6b0e6f0a46483c4b4e6860508a8f85d97849cef5bd80fb5152fa9e07d52f7e9a"
+        },
+        "crate::dashboard::stream::Workspace::events": {
+          "file": "src/dashboard/stream.rs",
+          "signature_hash": "62fe9fcb0508e9eba9e383650f100453c4d91e77ca919a7c8d39d8d33af15bc5"
+        }
+      }
+    },
+    "operation.web::local_file": {
+      "signatures": {
+        "crate::dashboard::local::local_file": {
+          "file": "src/dashboard/local.rs",
+          "signature_hash": "862363bcfa027d55c453526b488fce45b8ce5f816ce293c8910a62ef0256a94f"
+        },
+        "crate::dashboard::local::operate": {
+          "file": "src/dashboard/local.rs",
+          "signature_hash": "3a309f5cd7c88742cafbbcdcdf446258685395a6dd64f2d77578f9a67a3b2e8e"
+        }
+      }
+    },
+    "operation.web::transfer": {
+      "signatures": {
+        "crate::dashboard::core::Core::utility": {
+          "file": "src/dashboard/core.rs",
+          "signature_hash": "22d4e60a281dbafafadfca0cad46750fd442d354d4cfcceac6fcc803f6f6d33a"
+        },
+        "crate::dashboard::transfer::Job::begin": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "550f28d8dad2b52f6630c75d972d42c18969ebe3d67ac8d9b8c4c1e46443fac0"
+        },
+        "crate::dashboard::transfer::Job::publish": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "4d331dbf1174ee88713cb22c93104c9c31224901af35a126cb9241976552c879"
+        },
+        "crate::dashboard::transfer::Job::restore": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "8e2ce1f548e57fd07dd502956434121d22b62a515e64031a6e032b4ead35e4b5"
+        },
+        "crate::dashboard::transfer::Job::run": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "c073aaf3765bf21d601f78c546a2e220b9ca08b104eeb01bbe0dcadfe355a672"
+        },
+        "crate::dashboard::transfer::remove": {
+          "file": "src/dashboard/transfer.rs",
+          "signature_hash": "d8abb1fbc8f5a0e8f130e12c6297e50b19375abdc7940161f3c82966b83533b6"
+        }
+      }
+    },
+    "operation.web::view": {
+      "signatures": {
+        "crate::dashboard::terminal::Viewer::run": {
+          "file": "src/dashboard/terminal.rs",
+          "signature_hash": "376f6c58e4a5f2554f450ef5215d151780992833d69a5aad1c91b1c183fba314"
+        },
+        "crate::dashboard::terminal::view": {
+          "file": "src/dashboard/terminal.rs",
+          "signature_hash": "2cda47a69325b43d8191860fb75d3c6064b57f1825fb9ade0d028e8a8a1cb8ff"
         }
       }
     },

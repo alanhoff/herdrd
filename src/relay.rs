@@ -23,8 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     access::{self, Authority},
-    config::{Dashboard, Enrollment, Mesh, valid_bearer},
-    dashboard,
+    config::{Enrollment, Mesh, valid_bearer},
 };
 
 const HOME: &str = "x-herdrd-relay";
@@ -98,8 +97,7 @@ fn redeem(authority: &Authority, headers: &HeaderMap) -> Result<()> {
     })
 }
 
-fn handlers(endpoint: Endpoint, gate: Arc<Gate>) -> Handlers {
-    let mut handlers = Handlers::default();
+fn handlers(endpoint: Endpoint, gate: Arc<Gate>, mut handlers: Handlers) -> Handlers {
     handlers.insert(
         (Method::GET, "/ping"),
         Box::new(|_, response| Ok(response.body::<BytesBody>(Box::new(Full::default()))?)),
@@ -154,7 +152,7 @@ fn handlers(endpoint: Endpoint, gate: Arc<Gate>) -> Handlers {
 pub async fn serve(
     bind: SocketAddr,
     tls: rustls::ServerConfig,
-    dashboard: Option<Dashboard>,
+    routes: Handlers,
     mesh: Arc<Mesh>,
     authority: Arc<Authority>,
     endpoint: Endpoint,
@@ -169,15 +167,10 @@ pub async fn serve(
     let tls = TlsConfig::new(Arc::new(tls));
     let mut books = authority.subscribe();
     let gate = Arc::new(Gate { mesh, authority });
-    let mut routes = handlers(endpoint, gate.clone());
-    if let Some(settings) = dashboard {
-        dashboard::register(&mut routes, settings);
-        log::info!("dashboard: {}dashboard", gate.mesh.primary().as_str());
-    }
     let service = RelayService::builder()
         .relay_urls(RelayUrls::new([gate.mesh.primary().clone()])?)
         .min_protocol_version(RelayProtocolVersion::V3)
-        .handlers(routes)
+        .handlers(handlers(endpoint, gate.clone(), routes))
         .access(gate)
         .build()?;
 

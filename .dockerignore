@@ -3,7 +3,10 @@
 !Cargo.lock
 !build.rs
 !nsh.json
+!nsh.lock
 !web/
 web/.nsh/
+!ext/
+ext/*/target/
 !src/
 !config.example.yaml

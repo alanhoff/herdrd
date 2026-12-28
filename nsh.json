@@ -1,9 +1,16 @@
 {
   "name": "herdrd",
   "id": "dev.herdr.herdrd.web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "nsh": "0.11.1",
   "appearance": "dark",
+  "icon": "web/mark.svg",
+  "dependencies": { "herdr-browser": { "path": "ext/herdr-browser" } },
+  "theme": {
+    "cssVars": {
+      "dark": { "healthy": "#61d9a5", "warning": "#edb764" }
+    }
+  },
   "web": { "base": "/dashboard/" },
   "entry": "web/App.tsx"
 }

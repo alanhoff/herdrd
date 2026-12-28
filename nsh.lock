@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "herdr-browser",
+      "version": "0.1.0",
+      "path": "ext/herdr-browser",
+      "module": "herdr-browser"
+    }
+  ]
+}

@@ -31,7 +31,7 @@ use crate::{
 pub const SOCKET: &str = "operator.sock";
 const LIMIT: Duration = Duration::from_secs(15);
 
-fn expiry(input: &str) -> Result<u64, String> {
+pub(crate) fn expiry(input: &str) -> Result<u64, String> {
     let invalid = "use a positive duration such as 30s, 10m, 2h or 1d";
     let scale = match input.as_bytes().last() {
         Some(b's') => 1,
@@ -153,7 +153,7 @@ fn print_status(status: &Value) {
                     path["rtt_ms"].as_f64().unwrap()
                 );
             } else {
-                println!("  {direction}: idle");
+                println!("  {direction}: unknown");
             }
         }
     }
@@ -265,7 +265,7 @@ impl Operator {
                 let inbound = self.health.link(m.id, false);
                 let can_dial = view.allows(me, m.id);
                 if can_dial && outbound.is_none() {
-                    issues.push(format!("no live hc path to {}", m.name));
+                    issues.push(format!("no selected hc path reported for {}", m.name));
                 }
                 peers.push(json!({
                     "id": m.id, "name": m.name, "can_dial": can_dial, "can_accept": view.allows(m.id, me),
@@ -277,7 +277,7 @@ impl Operator {
                "network": network, "peers": peers, "healthy": issues.is_empty(), "issues": issues})
     }
 
-    async fn dispatch(&self, request: Request) -> Result<Reply> {
+    pub(crate) async fn dispatch(&self, request: Request) -> Result<Reply> {
         let server = || self.directory.as_ref().context("requires server role");
         let result = match request {
             Request::Service => unreachable!(),

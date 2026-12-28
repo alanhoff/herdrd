@@ -73,6 +73,7 @@ ael.Requirement("qad") {
 ael.Requirement("diagnostics") {
     title = "Operator diagnostics"
     statement = "Provide local status and status --json, active peer ping and doctor. Report control health, roster and last heartbeat, selected paths and latency, relay connectivity, QAD addresses and registry failures without payloads or secrets."
+    description = "If Iroh reports no selected path, keep the missing observation visible to doctor but label it unknown, not idle or disconnected. During UDP loss after a partition the hub reported no selection while the receiving peer reported relay and an hc command succeeded."
 }
 ael.Requirement("redundancy") {
     title = "Private relay and discovery failover"
@@ -89,6 +90,7 @@ ael.Constraint("distribution") {
     category = "platform"
     scope = [_app, _proof]
     statement = "Preserve PROMPT.md. Ship one stable Rust 2024 MIT binary, Cargo.lock, license, private-state ignores, short README with example YAML paths and reproducible Dockerfile/compose.yaml. Use Tokio, clap, Serde, serde-saphyr and matching Iroh and iroh-relay 1.7.0 (server), no second QUIC stack."
+    description = "Keep the herdrd version aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds succeed. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
 }
 ael.Constraint("gates") {
     title = "Gates"
@@ -99,7 +101,7 @@ ael.Constraint("gates") {
 ael.Constraint("pinned_core") {
     title = "Pinned core"
     category = "compatibility"
-    scope = [_tunnel, _registry, _proof]
+    scope = [_tunnel, _registry, _proof, ref.component("web")]
     statement = "Install unmodified herdr-core 0.1.23 matching the platform after published SHA-256 verification. hc, herdr-core and herdrd stay on the core's noninteractive PATH. Use the same local user, environment and core session. Never edit core files, fork or shim hc, or implement its commands, terminal, file or session protocols."
 }
 ael.Constraint("private_mesh") {
@@ -120,13 +122,13 @@ ael.Assumption("shared_storage") {
 }
 ael.Assumption("registry_writer") {
     title = "Registry writer"
-    statement = "Users do not race a manual replacement of the same name between the latest list and hc machine rm. The pinned CLI removes by name only."
-    if_broken = "There is no conditional delete primitive; a concurrent replacement in this interval could be removed."
+    statement = "Users do not replace registrations manually between observation and name-based dispatch or removal by the registry worker."
+    if_broken = "hc has no conditional name-based dispatch or deletion. Replacements outside the worker could receive work or be removed."
 }
 ael.Invariant("identity") {
     title = "Identity"
     category = "security"
-    scope = [_config, _relay, _discovery, _tunnel]
+    scope = [_config, _relay, _discovery, _tunnel, _registry, ref.component("web")]
     statement = "UNIQUE_ID is the persisted key's 64 hex digit EndpointId, not name, IP, shared secret or core ID. Completed QUIC remote_id identifies callers. Every incoming and outgoing stream requires current authorization for its ID, even on direct paths. A local machine entry is never authority."
     assumes = [ref.assumption("trust")]
 }
@@ -187,6 +189,7 @@ ael.Interface("peer_pipe") {
 }
 ael.Interface("machines") {
     title = "Machines"
+    description = "Publish line state and reason, core ID, host, version and logout persistence only for authorized, exactly owned wrapper targets. The published generation invalidates on line or identity loss."
     mechanism = "api"
     statement = "Local argv only: hc machine ls --json returns machines[]; compare name, via and target. hc machine add --name NAME --via TARGET passes one target argument: 'herdrd wrap HEX_ID' on Unix or 'herdrd.exe wrap HEX_ID' on Windows. hc machine rm NAME forgets it. Nonzero, timeout or invalid output is not success; list failure is never an empty registry."
 }
@@ -211,7 +214,7 @@ ael.Interface("echo") {
 ael.Component("app") {
     title = "App"
     statement = "CLI and task supervisor. Compose discovery, relay and optional peer at the entry point. Own native service registration, the config watcher, one Iroh accept loop and dispatch of completed ALPNs. At startup choose stderr or the native service log as the sink for herdrd diagnostics. Workers emit through the log crate without importing the application."
-    uses = [_config, _relay, _roster, _discovery, _registry, _tunnel, _admin, _access, _health]
+    uses = [_config, _relay, _roster, _discovery, _registry, _tunnel, _admin, _access, _health, ref.component("web")]
     satisfies = [ref.requirement("server_roles"), ref.requirement("join_once"), ref.requirement("service")]
 }
 ael.Component("config") {
@@ -223,8 +226,8 @@ ael.Component("config") {
 ael.Component("relay") {
     title = "Relay"
     statement = "Own verified TLS bootstrap client and server, relay access hook, listener and private endpoint construction. Route encrypted packets, never inspect core bytes."
-    uses = [_config, _access, ref.component("web")]
-    forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, _discovery, _app]
+    uses = [_config, _access]
+    forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, ref.component("web"), _discovery, _app]
     implements = [ref.interface("origin"), ref.interface("enroll")]
     satisfies = [ref.requirement("transport"), ref.requirement("qad")]
 }
@@ -238,7 +241,7 @@ ael.Component("discovery") {
     title = "Discovery"
     statement = "Serve and consume the ordered membership protocol. Own the server directory and the writer publishing an authenticated route view to local peer readers. No registration or execution."
     uses = [_roster, _relay, _config, _access, _health]
-    forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, _app]
+    forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, ref.component("web"), _app]
     implements = [ref.interface("control")]
     consumes = [ref.interface("origin")]
     satisfies = [ref.requirement("membership"), ref.requirement("availability")]
@@ -253,7 +256,8 @@ ael.Component("tunnel") {
 }
 ael.Component("registry") {
     title = "Registry"
-    statement = "Single peer worker owns registry reads and mutations through hc argv, pure diff policy and private ownership persistence. Does not implement a transport."
+    statement = "One peer worker owns hc registration, private ownership persistence and observed generations for authorized dashboard dispatch."
+    description = "Serialize name reuse with active dispatches without holding shared locks across I/O. Do not implement transport or authorize from a registration alone."
     uses = [_roster, _health, ael.Use(_discovery) { parts = [_discovery.state("routes")] }]
     forbids = [_tunnel, _app]
     implements = [ref.interface("machines")]
@@ -262,7 +266,7 @@ ael.Component("registry") {
 ael.Component("proof") {
     title = "Proof"
     statement = "Keep the original four-service Compose lab intact. A separate disposable lab adds the redundant server and private NAT gateways for the five new capabilities. Own certificates, scoped network faults, bounded observations and redacted evidence."
-    satisfies = [ref.requirement("matrix"), ref.requirement("faults"), ref.requirement("extension_evidence")]
+    satisfies = [ref.requirement("matrix"), ref.requirement("faults"), ref.requirement("extension_evidence"), ref.requirement("browser_e2e")]
 }
 ael.Component("access") {
     title = "Admission and leadership"
@@ -278,7 +282,7 @@ ael.Component("health") {
 }
 ael.Component("admin") {
     title = "Local commands"
-    statement = "Resolve same-account requests against the live daemon. Own only local IPC and CLI formatting, dispatch mutation to the authoritative server and ping to the peer."
+    statement = "Resolve same-account requests against the live daemon. Own local IPC and CLI formatting. Share operator dispatch with the dashboard, delegating mutations to the authoritative server and ping to the peer."
     uses = [_config, _health, _discovery, _access, _roster, _tunnel]
     implements = [ref.interface("operator")]
 }
@@ -343,14 +347,13 @@ ael.Operation(_app, "run") {
     title = "Run"
     statement = "Dispatch local commands without starting a daemon. Compose per-process health observations, private admin socket, roles, endpoint and peer listeners. Run admin, relay with QAD, accept loop, discovery and registry in independent supervised tasks. Directory maintenance owns the leadership loop; observations update in the owning workers, not detached monitors. Never await a probe in acceptance."
     description = "Report isolated connection errors without killing listeners. Fatal worker failure or INT/TERM triggers coordinated cancellation: stop admission, election and IPC, attempt Leave for connected clients, close endpoint and relays, end pumps, kill and reap outstanding children and join tasks. Hold the writer lock through shutdown. Run blocking storage outside async executor threads, including blocking regions for synchronous Iroh HTTP callbacks."
-    calls = [_relay.operation("serve"), _relay.operation("endpoint"), _discovery.operation("accept"), _discovery.operation("follow"), _discovery.operation("maintain"), _registry.operation("sync"), _tunnel.operation("listen"), _tunnel.operation("receive"), _admin.operation("dispatch")]
+    calls = [_relay.operation("serve"), _relay.operation("endpoint"), _discovery.operation("accept"), _discovery.operation("follow"), _discovery.operation("maintain"), _registry.operation("sync"), _tunnel.operation("listen"), _tunnel.operation("receive"), _admin.operation("dispatch"), ref.component("web").operation("serve")]
     effects = { forbids = ["blocking"] }
 }
 ael.Operation(_relay, "serve") {
     title = "Serve"
     interface = ref.interface("origin")
     statement = "Bind TLS with configured cert/key; expose server key's public ID on authenticated bootstrap and Iroh RelayService at public_url. Require native Authorization bearer header at AccessControl. Bound incoming handshakes."
-    calls = [ref.component("web").operation("serve")]
     effects = ["io"]
     errors = { Bind = "Invalid TLS or bind failure stops startup.", Denied = "Deny bad credentials without divulging secret or bootstrap ID." }
 }
@@ -367,6 +370,7 @@ ael.Operation(_relay, "bootstrap") {
 }
 ael.Operation(_roster, "change") {
     title = "Change"
+    description = "Keep the pinned compact terminal grammar in one pure roster predicate shared by machine-name validation and the dashboard. Accept up to 32 compact ID characters after t; machine names still allow at most 32 characters overall."
     statement = "Apply joins, hint refresh, leave and expiry by ID, session and supplied monotonic time. Validate hc names: 1-32 lowercase ASCII letters, digits, dash, underscore or dot, first alphanumeric, excluding terminal IDs starting t[1-9] followed only by core ID symbols. Reject reserved self ID and conflicting live names. Same ID replaces its session. Produce full view on membership or address change."
     effects = { forbids = ["blocking", "io"] }
     preserves = [ref.invariant("single_session")]
@@ -442,9 +446,10 @@ ael.Operation(_registry, "diff") {
 ael.Operation(_registry, "sync") {
     title = "Sync"
     interface = ref.interface("machines")
-    statement = "After publication, and on changes and periodic retry, list actual registry asynchronously, compute actions against latest view, check freshness before mutation. Run bounded hc argv sequentially without a shell. Record success before proceeding and re-evaluate after changes in flight."
+    statement = "After publication, and on changes and periodic retry, list actual registry asynchronously, compute actions against latest view, check freshness before mutation. Serialize bounded hc mutations without a shell. Record success before proceeding and re-evaluate after changes in flight."
     reads = [_discovery.state("routes"), _registry.state("owned")]
-    writes = [_registry.state("owned")]
+    writes = [_registry.state("owned"), _registry.state("bindings")]
+    description = "Continue the 3 s read-only observations during a slow add or removal. Only the sync worker mutates ownership. Invalidate before removal and defer managed mutation of a pinned name until old requests can no longer resolve it. A pin never delays withdrawal of tunnel authorization."
     calls = [_registry.operation("diff")]
     effects = ["io"]
     errors = { Command = "Report and retry against fresh actual state even without new events.", Storage = "Stop on corrupt or unwritable ownership. A crash after add before recording may leave an unowned exact entry, never assume authority over it." }
@@ -612,7 +617,7 @@ impl.Bind(_discovery) { owns = [impl.glob("src/discovery.rs")] }
 impl.Bind(_registry) { owns = [impl.glob("src/registry.rs")] }
 impl.Bind(_tunnel) { owns = [impl.glob("src/tunnel.rs")] }
 impl.Bind(_proof) {
-    owns = [impl.glob("proof.py"), impl.glob("features.py"), impl.glob("Dockerfile"), impl.glob("compose.yaml"), impl.glob("compose.features.yaml")]
+    owns = [impl.glob("proof.py"), impl.glob("features.py"), impl.glob("Dockerfile"), impl.glob("compose.yaml"), impl.glob("compose.features.yaml"), impl.glob("e2e/**")]
 }
 
 impl.Bind(_app.operation("service")) {
@@ -655,7 +660,7 @@ impl.Bind(ref.interface("enroll")) {
     code = [impl.symbol("claim"), impl.symbol("enroll"), impl.symbol("redeem")]
 }
 impl.Bind(ref.interface("operator")) {
-    code = [impl.symbol("Request"), impl.symbol("Reply"), impl.symbol("call", file="src/admin.rs"), impl.symbol("query", file="src/admin.rs"), impl.symbol("Live::handle")]
+    code = [impl.symbol("Request", file="src/admin.rs"), impl.symbol("Reply", file="src/admin.rs"), impl.symbol("call", file="src/admin.rs"), impl.symbol("query", file="src/admin.rs"), impl.symbol("Live::handle")]
 }
 impl.Bind(_admin.operation("dispatch")) {
     code = [impl.symbol("Live::serve"), impl.symbol("Live::dispatch"), impl.symbol("Operator::dispatch"), impl.symbol("Operator::status"), impl.symbol("print_status"), impl.symbol("expiry")]
@@ -671,7 +676,7 @@ impl.Bind(_roster.operation("allows")) {
 }
 impl.Bind(_roster.operation("change")) {
     code = [
-        impl.symbol("valid_name"), impl.symbol("Table::join"), impl.symbol("Table::current"),
+        impl.symbol("valid_name"), impl.symbol("terminal_id", file="src/roster.rs"), impl.symbol("Table::join"), impl.symbol("Table::current"),
         impl.symbol("Table::heartbeat"), impl.symbol("Table::leave"), impl.symbol("Table::maintain"),
         impl.symbol("Table::snapshot"), impl.symbol("Roster::validate"), impl.symbol("Roster::route")
     ]
@@ -680,7 +685,7 @@ impl.Bind(_roster.operation("retry")) { code = [impl.symbol("retry")] }
 impl.Bind(_discovery.state("directory")) { code = [impl.symbol("Directory"), impl.symbol("Directory::members")] }
 impl.Bind(_discovery.state("routes")) { code = [impl.symbol("Routes"), impl.symbol("Publisher")] }
 impl.Bind(ref.interface("control")) {
-    code = [impl.symbol("ALPN", file="src/discovery.rs"), impl.symbol("Frame"), impl.symbol("input"), impl.symbol("read"), impl.symbol("send")]
+    code = [impl.symbol("ALPN", file="src/discovery.rs"), impl.symbol("Frame", file="src/discovery.rs"), impl.symbol("input"), impl.symbol("read"), impl.symbol("send", file="src/discovery.rs")]
 }
 impl.Bind(_discovery.operation("accept")) { code = [impl.symbol("Directory::accept"), impl.symbol("Directory::publish")] }
 impl.Bind(_discovery.operation("maintain")) { code = [impl.symbol("Directory::maintain"), impl.symbol("Directory::new")] }
@@ -757,4 +762,10 @@ impl.Bind(ref.invariant("owned_only")) {
 }
 impl.Bind(ref.invariant("no_replay")) {
     verified_by = [impl.symbol("outage_peer", purpose="Interrupts an in-flight remote program after its first append and requires exactly one marker after rejoin.")]
+}
+impl.Bind(ref.invariant("route_first")) {
+    unverified = [impl.Gap { reason = "Convergence proves eventual reachability, not the exact ordering of the first route publication, listener readiness and first add probe, or membership lock duration." }]
+}
+impl.Bind(ref.invariant("single_session")) {
+    unverified = [impl.Gap { reason = "Restart and lease drills do not race a stale heartbeat or Leave against a newer session for the same ID." }]
 }

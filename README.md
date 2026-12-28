@@ -2,7 +2,8 @@
 
 Join a trusted group of machines once, then use ordinary `hc` commands.
 herdrd discovers peers, registers them with herdr-core and transports the
-core's byte stream. It does not run remote shell text.
+core's byte stream without interpreting it. The optional dashboard can
+ask `hc` to run commands on a selected machine.
 
 **Trust every permitted caller with the destination account.** A caller can
 execute commands, change files and control terminals as the user running
@@ -24,7 +25,9 @@ that commit and publishes the archives and `SHA256SUMS`. No manual tag is needed
 
 ## Run on Linux
 
-Source builds need stable Rust and [Native Shell 0.11.1](https://nsh.dev/docs/installation/).
+Source builds use Rust 1.100.0 with the `wasm32-unknown-unknown` target
+(see [rust-toolchain.toml](rust-toolchain.toml)), `clang`, `llvm-ar` and
+[Native Shell 0.11.1](https://nsh.dev/docs/installation/) with its web runtime.
 Cargo packages the dashboard into the binary. Release users do not need Native Shell.
 Install [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json)
 on each peer, including a named server. The Dockerfile pins both supported
@@ -32,6 +35,7 @@ Linux archive digests. For a local install, use an empty install directory or
 an account without an existing core installation:
 
 ```sh
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo build --release --locked
 (
   set -eu
@@ -73,8 +77,9 @@ Use `peer.secret_file` instead of `--secret` to keep the token out of process
 listings. Only an explicit server `--name` starts a peer. Keep the private
 identity, socket and ownership records in `$XDG_STATE_HOME/herdrd`
 (default `~/.local/state/herdrd`) local to that installation. Do not clone
-them. Avoid racing a manual change with removal: `hc machine rm` takes a
-name, not a conditional target.
+them. Do not manually replace or remove a managed name while herdrd is
+dispatching work or updating the registry. Those hc operations take a name,
+not a conditional target.
 
 ## Dashboard
 
@@ -90,10 +95,49 @@ Open `/dashboard` on the server's HTTPS origin, for example
 <https://localhost:3000/dashboard>. It uses `server.bind` and the server's TLS
 certificate. There is no extra port. The `connect` role does not serve it.
 
+**Machines** lets you search by name or endpoint ID, filter by status and
+inspect heartbeats. A named server (`server --name hub`) can also ping
+online peers allowed by policy. **Health** shows the server role, relay
+connections, UDP address discovery and any reported issues.
+
+Open the dashboard at the configured `server.public_url` origin. On an active
+named hub, choose **Open machine** to check the core, inspect resource use or
+open **Programs** and **Files**. Install this build of herdrd on the core's
+PATH on each machine for file and resource operations.
+
+- **Programs** runs an executable with a JSON argument list, or a shell
+  command when explicitly selected. **Quick execution** captures output
+  without a terminal. If a reply is lost, use **Check outcomes** before
+  deciding whether to run anything again.
+- **Attach** takes control. **Observe** watches without typing or resizing.
+  After a reconnect, inspect the screen before choosing **Take control**.
+  **Detach** (Ctrl+Shift+Space) leaves the program running.
+- **Files** previews, edits, uploads, downloads and copies between machines.
+  Select a file or folder to rename it. Select one or more to download a
+  ZIP, copy to another machine or permanently delete them. Deleting a folder
+  includes its contents. ZIP preparation uses temporary space on the source.
+  Keep Files open while queuing a folder copy. Each file transfers separately.
+  Reselect the original file when asked to resume an upload. Download staging
+  uses private browser storage. Inactive transfers expire after seven days;
+  cleanup needs access to the original machine. Terminal drops show a
+  temporary path without typing it.
+- **Agents** uses templates on the selected machine. **Activity** follows
+  events while the page is open. Use **Workflows** to save non-secret
+  presets and notes or review a run on multiple machines.
+
+On the active server with [invitation mode](#individual-devices-and-access-rules)
+enabled, choose **Invite machine**, enter its name and copy the one-use
+command. Run it on a machine with herdrd installed that trusts the server's
+TLS certificate. Keep the command private: the token can appear in shell
+history and process listings. To permanently revoke an endpoint, open its
+details and confirm **Revoke access**.
+
 Keep the config file private. Usernames cannot contain `:`. Signing out,
 restarting the server or reaching the eight-hour limit ends a session.
-Set `dashboard: {auth: false}` to allow anyone who can reach the server to
-view the dashboard. Omit `dashboard` to remove its routes entirely.
+**`dashboard: {auth: false}` grants full access to anyone who can reach the
+server**, including executing commands, reading and writing files, issuing
+invites and revoking machines as the service account. Use it only
+behind separate access controls. Omit `dashboard` to remove its routes.
 Restart foreground commands after editing.
 
 ## Always-on service
@@ -214,6 +258,36 @@ redial; relay-only connections need a working relay. An explicit revocation
 ends active tunnels, but isolated peers can have stale permissions until they
 reconnect. Fresh membership replaces access immediately. A broken command is
 never replayed and may already have run on the destination.
+
+## Dashboard E2E
+
+For `requirement.browser_e2e`, build the locked release, then use Node,
+Python 3, OpenSSL and the pinned hc. On Linux install `libnss3-tools` for the
+disposable trust store and `libfaketime` for the session-expiry cases.
+
+```sh
+npm --prefix e2e ci
+e2e/node_modules/.bin/playwright install --no-shell chromium
+npm --prefix e2e test                         # smoke cases only
+npm --prefix e2e test -- --grep 'peer PTY'   # select by title
+npm --prefix e2e test -- programs.spec.ts:38 # select by file and line
+```
+
+Use `--list` with a selector to check the matches without starting the lab.
+Run only the affected cases on the current host. Set `HERDRD_TEST_CLOCK`
+to the absolute path of `libfaketime.so.1` for Linux clock-expiry cases.
+For the network and standby drills only, build a Docker image and set
+`HERDRD_MESH_IMAGE` to its tag. The harness uses isolated homes, one Chromium
+worker and files up to 100 MB (100,000,000 bytes). It removes its lab on exit. Set
+`HERDRD_CAPTURES=1` to keep design captures under `target/design/`.
+Tests use loopback ports 37440 and 37441, not the preview.
+
+Only CI/CD runs the OS matrix. One release worker per OS (Linux x64 GNU,
+macOS and Windows) runs `python3 e2e/lab.py --native` for the terminal
+and file cases. Without the Linux test clock, another tab
+signs out mid-copy to exercise session cancellation. Run on a clean worker with the
+matching hc and herdrd binaries in `target/release/`. Windows hc refreshes
+the account PATH, so a previously installed herdrd can take precedence.
 
 ## Local proof environment
 

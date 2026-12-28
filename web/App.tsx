@@ -1,9 +1,9 @@
-import { appInfo, mount, resource, Scroll, signal, Text, View, type InputRef } from "nsh";
+import { appInfo, cleanup, mount, resource, Scroll, signal, Text, View, type InputRef } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Head } from "nsh/web";
-
-const session = "/dashboard/api/session";
-const field = "h-11 rounded-(--radius) border border-input bg-card px-3 text-base text-foreground hover:border-ring focus:border-foreground";
+import { Dashboard, session, type Snapshot } from "./Dashboard";
+import { field, secondary } from "./ui";
+import { page } from "./browser";
 
 function SignIn(props: { onSuccess: () => void }) {
   const username = signal("");
@@ -112,63 +112,50 @@ function SignIn(props: { onSuccess: () => void }) {
 }
 
 function App() {
-  const dashboard = resource(async () => {
-    const response = await fetch("/dashboard/api/hello");
-    if (response.status === 401) return null;
-    if (!response.ok) throw new Error("Dashboard unavailable");
-    return (await response.json()) as { message: string; authenticated: boolean };
-  });
-  const signingOut = signal(false);
-  const logoutError = signal(false);
-
-  async function signOut() {
-    signingOut.set(true);
-    try {
-      const response = await fetch(session, { method: "DELETE" });
-      if (!response.ok) throw new Error("Sign out failed");
-      logoutError.set(false);
-      dashboard.mutate(null);
-    } catch {
-      logoutError.set(true);
-    } finally {
-      signingOut.set(false);
+  const dashboard = resource(async ({ signal }) => {
+    const response = await fetch("/dashboard/api/state", { signal, redirect: "error" });
+    if (response.status === 401) {
+      await page("reset").catch(() => {});
+      return null;
     }
-  }
+    if (!response.ok) throw new Error("Dashboard unavailable");
+    return { ...await response.json(), checked: Date.now() } as Snapshot;
+  });
+
+  const refresh = () => {
+    if (!dashboard.loading()) dashboard.refetch();
+  };
+  const timer = setInterval(() => {
+    if (dashboard() !== null || dashboard.error()) refresh();
+  }, 10000);
+  cleanup(() => clearInterval(timer));
 
   return (
-    <View class="flex-1 bg-background">
-      {dashboard() && (
-        <View class="flex-row items-center gap-3 border-b border-border px-6 py-3">
-          <Text class="font-semibold text-foreground">{appInfo().name}</Text>
-          <Text class="flex-1 text-sm text-muted-foreground">Dashboard</Text>
-          {dashboard()?.authenticated && (
-            <Button
-              onPress={signOut}
-              disabled={signingOut()}
-              class="rounded-(--radius) px-3 py-2 hover:bg-accent active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Text class="text-sm font-medium text-foreground">{signingOut() ? "Signing out…" : "Sign out"}</Text>
-            </Button>
-          )}
-        </View>
-      )}
-      <Scroll class="flex-1" contentClass="grow items-center justify-center gap-4 p-6">
-        {dashboard.error() ? (
-          <View class="items-center gap-3">
-            <Text role="alert" class="text-foreground">Couldn’t load the dashboard.</Text>
-            <Button onPress={dashboard.refetch} class="rounded-(--radius) bg-secondary px-4 py-3 hover:bg-accent">
-              <Text class="text-secondary-foreground">Try again</Text>
-            </Button>
-          </View>
-        ) : dashboard() === null ? (
-          <SignIn onSuccess={dashboard.refetch} />
-        ) : dashboard() ? (
-          <Text role="header" accessibilityLevel={1} class="text-3xl font-semibold text-foreground">
-            {dashboard()?.message}
-          </Text>
-        ) : null}
-        {logoutError() && <Text role="alert" class="text-destructive">Couldn’t sign out. Try again.</Text>}
-      </Scroll>
+    <View web={{element:"main"}} class="flex-1 bg-background">
+      <If when={dashboard()} else={
+        <Scroll class="flex-1" contentClass="grow items-center justify-center gap-4 p-6">
+          {dashboard.error() ? (
+            <View class="items-center gap-3">
+              <Text role="alert" class="text-foreground">Waiting for the server. Retrying…</Text>
+              <Button onPress={refresh} class={secondary}>
+                <Text class="text-foreground">Try again</Text>
+              </Button>
+            </View>
+          ) : dashboard() === null ? (
+            <SignIn onSuccess={refresh} />
+          ) : <Text role="status" class="text-muted-foreground">Loading dashboard…</Text>}
+        </Scroll>
+      }>
+        {(data) => (
+          <Dashboard
+            data={data()}
+            refresh={refresh}
+            loading={dashboard.loading()}
+            stale={!!dashboard.error()}
+            signOut={() => { void page("reset").catch(() => {}); dashboard.mutate(null); }}
+          />
+        )}
+      </If>
     </View>
   );
 }

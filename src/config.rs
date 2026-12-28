@@ -31,12 +31,18 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct Dashboard {
     #[serde(deserialize_with = "dashboard_auth")]
-    pub auth: Option<blake3::Hash>,
+    pub auth: Option<DashboardLogin>,
+}
+
+#[derive(Clone, Copy)]
+pub struct DashboardLogin {
+    pub verifier: blake3::Hash,
+    pub operator: blake3::Hash,
 }
 
 fn dashboard_auth<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<blake3::Hash>, D::Error> {
+) -> Result<Option<DashboardLogin>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged, deny_unknown_fields)]
     enum Auth {
@@ -52,7 +58,10 @@ fn dashboard_auth<'de, D: serde::Deserializer<'de>>(
                 && !password.trim().is_empty() =>
         {
             let encoded = BASE64.encode(format!("{username}:{password}").as_bytes());
-            Ok(Some(blake3::hash(encoded.as_bytes())))
+            Ok(Some(DashboardLogin {
+                verifier: blake3::hash(encoded.as_bytes()),
+                operator: blake3::hash(username.as_bytes()),
+            }))
         }
         _ => Err(serde::de::Error::custom("invalid dashboard.auth")),
     }

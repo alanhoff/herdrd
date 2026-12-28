@@ -82,6 +82,8 @@ enum Cli {
     Operator(admin::Request),
     #[command(hide = true)]
     Wrap { id: String, request: String },
+    #[command(hide = true)]
+    LocalFile,
 }
 
 struct Hosting {
@@ -201,6 +203,9 @@ fn main() -> Result<ExitCode> {
     };
     log::set_logger(logger).expect("initialize diagnostics");
     log::set_max_level(log::LevelFilter::Info);
+    if let Cli::LocalFile = cli {
+        return dashboard::local_file();
+    }
     if let Cli::Wrap { id, request } = cli {
         return Ok(match tunnel::wrap(&id, &request) {
             Ok(()) => ExitCode::SUCCESS,
@@ -341,11 +346,41 @@ async fn run(
         endpoint.network_change().await;
     }
     let (publish, routes) = watch::channel(None);
+    let bindings = dashboard
+        .as_ref()
+        .and(socket.as_ref())
+        .map(|_| registry::Bindings::new(endpoint.id(), routes.clone()));
+    let web_tasks = tokio_util::task::TaskTracker::new();
     let directory = if let Some((bind, tls, authority)) = host {
+        let mut http = Default::default();
+        if let Some(settings) = dashboard {
+            let origin = mesh.primary().as_str();
+            let workspace = bindings
+                .clone()
+                .map(|b| {
+                    dashboard::Workspace::new(
+                        b,
+                        live.clone(),
+                        settings.auth.map(|l| l.operator),
+                        stop.clone(),
+                        web_tasks.clone(),
+                    )
+                })
+                .transpose()?;
+            dashboard::register(
+                &mut http,
+                settings,
+                live.clone(),
+                origin,
+                authority.mode,
+                workspace,
+            );
+            log::info!("dashboard: {origin}dashboard");
+        }
         workers.spawn(relay::serve(
             bind,
             tls,
-            dashboard,
+            http,
             mesh.clone(),
             authority.clone(),
             endpoint.clone(),
@@ -385,6 +420,7 @@ async fn run(
             dir,
             health.clone(),
             stop.clone(),
+            bindings,
         ));
         Some(peer)
     } else {
@@ -420,6 +456,8 @@ async fn run(
     };
     live.lock().unwrap().operator = None;
     stop.cancel();
+    web_tasks.close();
+    web_tasks.wait().await;
     while let Some(done) = workers.join_next().await {
         if let Err(e) = done? {
             log::info!("stopping: {e}");
