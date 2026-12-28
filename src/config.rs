@@ -21,6 +21,7 @@ use crate::roster::Policy;
 pub struct Settings {
     pub daemon: Option<Selector>,
     pub dashboard: Option<Dashboard>,
+    pub mcp: Option<Mcp>,
     pub server: Server,
     pub peer: Peer,
     pub ca_cert: Option<PathBuf>,
@@ -31,37 +32,75 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct Dashboard {
     #[serde(deserialize_with = "dashboard_auth")]
-    pub auth: Option<DashboardLogin>,
+    pub auth: DashboardAuth,
+    pub origin: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-pub struct DashboardLogin {
-    pub verifier: blake3::Hash,
-    pub operator: blake3::Hash,
+pub enum DashboardAuth {
+    Open,
+    Password {
+        verifier: blake3::Hash,
+        operator: blake3::Hash,
+    },
+    Sso(Sso),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sso {
+    pub issuer: String,
+    pub audience: String,
+    pub header: Option<String>,
+    pub jwks_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp {
+    #[serde(deserialize_with = "mcp_auth")]
+    pub auth: Option<blake3::Hash>,
+}
+
+fn mcp_auth<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<blake3::Hash>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, deny_unknown_fields)]
+    enum Auth {
+        Flag(bool),
+        Bearer { token: String },
+    }
+    match Auth::deserialize(deserializer)? {
+        Auth::Flag(false) => Ok(None),
+        Auth::Bearer { token } if valid_bearer(&token) => Ok(Some(blake3::hash(token.as_bytes()))),
+        _ => Err(serde::de::Error::custom("invalid mcp.auth")),
+    }
 }
 
 fn dashboard_auth<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<DashboardLogin>, D::Error> {
+) -> Result<DashboardAuth, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged, deny_unknown_fields)]
     enum Auth {
         Flag(bool),
         Credentials { username: String, password: String },
+        Gateway { sso: Sso },
     }
 
     match Auth::deserialize(deserializer)? {
-        Auth::Flag(false) => Ok(None),
+        Auth::Flag(false) => Ok(DashboardAuth::Open),
+        Auth::Gateway { sso } => Ok(DashboardAuth::Sso(sso)),
         Auth::Credentials { username, password }
             if !username.trim().is_empty()
                 && !username.contains(':')
                 && !password.trim().is_empty() =>
         {
             let encoded = BASE64.encode(format!("{username}:{password}").as_bytes());
-            Ok(Some(DashboardLogin {
+            Ok(DashboardAuth::Password {
                 verifier: blake3::hash(encoded.as_bytes()),
                 operator: blake3::hash(username.as_bytes()),
-            }))
+            })
         }
         _ => Err(serde::de::Error::custom("invalid dashboard.auth")),
     }
@@ -129,8 +168,36 @@ pub fn path() -> Result<PathBuf> {
 pub fn parse(bytes: &[u8]) -> Result<Settings> {
     let yaml = std::str::from_utf8(bytes).context("config.yaml must be UTF-8")?;
     // Parser diagnostics may contain the offending line, including credentials.
-    serde_saphyr::from_str(yaml)
-        .map_err(|_| anyhow::anyhow!("invalid YAML settings in config.yaml"))
+    let mut cfg: Settings = serde_saphyr::from_str(yaml)
+        .map_err(|_| anyhow::anyhow!("invalid YAML settings in config.yaml"))?;
+    if let Some(dashboard) = &mut cfg.dashboard {
+        if let Some(origin) = dashboard.origin.take() {
+            dashboard.origin = Some(
+                origins(Some(origin), vec![])?[0]
+                    .as_str()
+                    .trim_end_matches('/')
+                    .into(),
+            );
+        }
+        if let DashboardAuth::Sso(sso) = &dashboard.auth {
+            ensure!(!sso.audience.trim().is_empty(), "missing SSO audience");
+            if let Some(header) = &sso.header {
+                http::HeaderName::from_bytes(header.as_bytes()).context("invalid SSO header")?;
+            }
+            for url in std::iter::once(&sso.issuer).chain(&sso.jwks_url) {
+                let url = reqwest::Url::parse(url).context("invalid SSO URL")?;
+                ensure!(
+                    url.scheme() == "https"
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.fragment().is_none()
+                        && url.query().is_none(),
+                    "expected HTTPS SSO URL without credentials"
+                );
+            }
+        }
+    }
+    Ok(cfg)
 }
 
 pub fn load() -> Result<Settings> {

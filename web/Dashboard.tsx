@@ -2,6 +2,7 @@ import { appInfo, computed, effect, Scroll, signal, Text, untracked, View, windo
 import { Button, Tab, Tabs } from "nsh/base";
 import { Head } from "nsh/web";
 import { Health } from "./Health";
+import { Templates } from "./Templates";
 import { Machines } from "./Machines";
 import { Action, Choice, ghost, Icon, machineStatus, Modal, Notice, Status } from "./ui";
 import { Overview } from "./Overview";
@@ -24,12 +25,15 @@ export type Machine = {
 
 export type Snapshot = {
   authenticated: boolean;
+  sso?: string;
   origin: string;
+  browser_origin: string;
   enrollment: "invite" | "shared";
   checked: number;
   members: Machine[] | null;
   status: {
     id: string;
+    version: string;
     name?: string;
     role: "leader" | "standby";
     healthy: boolean;
@@ -47,6 +51,7 @@ const views = [
   { name: "Programs", icon: "programs" },
   { name: "Files", icon: "files" },
   { name: "Terminal", icon: "programs" },
+  { name: "Templates", icon: "file" },
   { name: "Agents", icon: "agents" },
   { name: "Activity", icon: "activity" },
   { name: "Workflows", icon: "workflow" },
@@ -65,7 +70,7 @@ export function Dashboard(props: {
 }) {
   const view = signal<ViewName>("Machines");
   const receipts = signal(false);
-  const client = workspace(props.data.origin, props.data.status.id, props.refresh, line => {
+  const client = workspace(props.data.browser_origin, props.data.status.id, props.refresh, line => {
     const endpoint = line.target.endpoint;
     return props.data.members?.some(m=>m.id===endpoint && m.state==="revoked") ||
       props.data.status.peers.some(p=>p.id===endpoint && !p.can_dial);
@@ -86,6 +91,7 @@ export function Dashboard(props: {
   });
   let interactive = false;
   const navigation = computed(() => views.filter(v => v.name === "Machines" || v.name === "Health"
+    || (v.name === "Templates" && props.data.status.role === "leader")
     || (named() && (v.name !== "Terminal" || client.tabs().length))));
   effect(() => {
     const allow = named();
@@ -128,7 +134,7 @@ export function Dashboard(props: {
     } catch(e) { problem.set(message(e)); }
     finally { spawning.set(false); }
   }
-  const compact = computed(() => windowSize().width < 880 || windowSize().height < 620);
+  const compact = computed(() => windowSize().width < 880 || windowSize().height < 660);
   const signingOut = signal(false);
   const logoutError = signal(false);
 
@@ -147,8 +153,10 @@ export function Dashboard(props: {
   const account = () => (
     <If when={props.data.authenticated} else={
       <View class={compact() ? "items-end" : "px-3"}>
-        <Text class="text-sm font-medium text-warning">Sign-in off</Text>
-        <Text class="text-sm text-warning">Full access for everyone</Text>
+        {props.data.sso ? <Text class="text-sm text-muted-foreground">Single sign-on</Text> : <>
+          <Text class="text-sm font-medium text-warning">Sign-in off</Text>
+          <Text class="text-sm text-warning">Full access for everyone</Text>
+        </>}
       </View>
     }>
       <Button onPress={signOut} disabled={signingOut()} class={ghost}>
@@ -196,7 +204,7 @@ export function Dashboard(props: {
               <Text class="font-medium text-foreground">{item().action+" · "+(client.find(item().target)?.name || item().target.endpoint.slice(0,10))}</Text>
               <Notice text={item().note || "Checking the original request. It won’t be repeated."} />
               {item().action==="exec" && !!item().result && <ExecResult value={item().result as Exec} />}
-              {item().action==="run" && !!item().result && <View class="items-start gap-1">
+              {(item().action==="run" || item().action==="update") && !!item().result && <View class="items-start gap-1">
                 <Text class="font-mono text-sm text-foreground">{(item().result as TerminalRecord).address}</Text>
                 <Action label="Inspect output" disabled={!client.connected(item().target)} run={()=>{
                   const line=client.find(item().target);
@@ -231,8 +239,9 @@ export function Dashboard(props: {
             <If when={view() === "Health"}>
               <Health data={props.data} refresh={props.refresh} loading={props.loading} />
             </If>
+            <If when={view() === "Templates"}><Templates /></If>
             <If when={view()==="Activity"}><Activity client={client} attach={attach} /></If>
-            <If when={view() !== "Machines" && view() !== "Health" && view()!=="Activity"}>
+            <If when={view() !== "Machines" && view() !== "Health" && view() !== "Templates" && view()!=="Activity"}>
               <View class="flex-row flex-wrap items-center justify-between gap-3">
                 <Text role="header" accessibilityLevel={1} class="text-2xl font-semibold text-foreground">{view()}</Text>
                 <If when={selected()}>
@@ -282,7 +291,7 @@ export function Dashboard(props: {
                       <Action label="New terminal" run={shell} disabled={line().state !== "connected" || !client.online()} busy={spawning()} />
                       <Favorite client={client} line={line()} />
                     </View>
-                    <Overview client={client} line={line()} data={props.data} />
+                    <Overview client={client} line={line()} data={props.data} attach={attach} />
                   </If>
                   <If when={view() === "Programs"}>
                     <Programs client={client} line={line()} attach={attach} shell={shell} />

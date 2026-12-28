@@ -19,6 +19,7 @@ COPY Cargo.toml Cargo.lock build.rs nsh.json nsh.lock ./
 COPY ext ./ext
 COPY web ./web
 COPY src ./src
+COPY skills/herdrd ./skills/herdrd
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/.nsh \
     --mount=type=cache,target=/app/target \

@@ -9,4 +9,5 @@ web/.nsh/
 !ext/
 ext/*/target/
 !src/
+!skills/
 !config.example.yaml

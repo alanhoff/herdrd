@@ -28,7 +28,7 @@ export const same = (a: Target, b: Target) => a.endpoint === b.endpoint && a.cor
 export const address = (record: TerminalRecord) => record.address.split("/").pop()!;
 export const title = (r: TerminalRecord) => r.name || r.title || r.foreground?.name || r.template || r.argv[0] || "Shell";
 export const retryDelay = (attempt: number) => Math.min(15000, 500 * 2 ** Math.min(attempt, 5) * (0.8 + Math.random() * 0.4));
-const effects = new Set(["run", "exec", "send", "keys", "interrupt", "kill", "remove", "keep", "label", "put", "edit", "overwrite", "save", "connect", "file.rename", "file.delete", "file.mkdir", "transfer.begin", "transfer.cancel", "transfer.resume", "transfer.pause"]);
+const effects = new Set(["run", "update", "exec", "send", "keys", "interrupt", "kill", "remove", "keep", "label", "put", "edit", "overwrite", "save", "connect", "file.rename", "file.delete", "file.mkdir", "transfer.begin", "transfer.cancel", "transfer.resume", "transfer.pause"]);
 
 export function workspace(origin: string, hub:string, refresh: () => void, blocked: (line: Line) => boolean, restored:()=>void) {
   const workspaceId = id();
@@ -132,11 +132,11 @@ export function workspace(origin: string, hub:string, refresh: () => void, block
     };
     try {
       const result = await call<TerminalRecord>("receipt",line.target,{},item.id);
-      if (item.action === "run" && result.reason === "spawn_pending") throw new Uncertain();
+      if ((item.action === "run" || item.action === "update") && result.reason === "spawn_pending") throw new Uncertain();
       show("Receipt recovered",true,result);
     } catch(e) {
       if (e === waiting) show("Waiting for the result");
-      else if (item.action === "run" && e instanceof Uncertain) {
+      else if ((item.action === "run" || item.action === "update") && e instanceof Uncertain) {
         try {
           const list = await call<TerminalRecord[]>("list",line.target);
           const matches = list.filter(t => t.labels?.herdrd_op === item.id);

@@ -278,6 +278,12 @@ fn operate(h: &Value, bytes: &[u8], out: &mut impl Write) -> Result<()> {
         "list" => list(&path, h["offset"].as_u64().unwrap_or(0) as usize)?,
         "file.rename" | "file.delete" => entries::change(&path, h)?,
         "file.mkdir" => entries::folder(&path)?,
+        "file.create" => {
+            let mut file = File::create_new(&path)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            json!({"path":path,"size":bytes.len()})
+        }
         "archive" | "archive.discard" => entries::archive(&path, h, bytes)?,
         "stat" => info(&path, &open(&path, false)?)?,
         "read" | "digest" => {

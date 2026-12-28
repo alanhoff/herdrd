@@ -25,6 +25,7 @@ use crate::{
     health::Health,
     relay::{self, Bootstrap},
     roster::{HEARTBEAT, Hints, Member, Roster, Table, retry},
+    templates,
 };
 
 pub const ALPN: &[u8] = b"herdrd/control/1";
@@ -225,41 +226,144 @@ impl Directory {
             self.publish(&table);
         }
         log::info!("joined id={id}");
-        loop {
-            tokio::select! {
-                update = updates.recv() => {
-                    let roster = update?;
-                    if self.authority.book().devices.get(&id).is_some_and(|d| d.revoked) {
-                        send(&mut tx, Frame::Revoked).await?;
-                        tx.finish()?;
-                        let _ = timeout(HEARTBEAT, tx.stopped()).await;
-                        return Ok(());
-                    }
-                    ensure!(self.table.lock().await.current(id, session), "session withdrawn: {id}");
-                    send(&mut tx, Frame::Roster(roster)).await?;
+        let feed = async {
+            let mut catalogs = self.authority.templates.subscribe();
+            let mut stream = conn.open_uni().await?;
+            loop {
+                let current = catalogs.borrow_and_update().clone();
+                if let Some(catalog) = current {
+                    ensure!(
+                        self.table.lock().await.current(id, session),
+                        "session withdrawn: {id}"
+                    );
+                    ensure!(
+                        !self
+                            .authority
+                            .book()
+                            .devices
+                            .get(&id)
+                            .is_some_and(|d| d.revoked),
+                        "device revoked"
+                    );
+                    let mut bytes = serde_json::to_vec(&catalog)?;
+                    bytes.push(b'\n');
+                    timeout(HEARTBEAT, stream.write_all(&bytes)).await??;
                 }
-                frame = read(&mut rx) => match frame? {
-                    Frame::Heartbeat(hints) => {
-                        ensure!(hints.relay.as_ref().is_none_or(|r| self.mesh.origins.contains(r)), "untrusted relay");
-                        {
+                catalogs.changed().await?;
+            }
+        };
+        let membership = async {
+            loop {
+                tokio::select! {
+                    update = updates.recv() => {
+                        let roster = update?;
+                        if self.authority.book().devices.get(&id).is_some_and(|d| d.revoked) {
+                            send(&mut tx, Frame::Revoked).await?;
+                            tx.finish()?;
+                            let _ = timeout(HEARTBEAT, tx.stopped()).await;
+                            return Ok(());
+                        }
+                        ensure!(self.table.lock().await.current(id, session), "session withdrawn: {id}");
+                        send(&mut tx, Frame::Roster(roster)).await?;
+                    }
+                    frame = read(&mut rx) => match frame? {
+                        Frame::Heartbeat(hints) => {
+                            ensure!(hints.relay.as_ref().is_none_or(|r| self.mesh.origins.contains(r)), "untrusted relay");
+                            {
+                                let mut table = self.table.lock().await;
+                                if table.heartbeat(id, session, hints, Instant::now())? {
+                                    self.publish(&table);
+                                }
+                            }
+                            send(&mut tx, Frame::Pong).await?;
+                        }
+                        Frame::Leave => {
                             let mut table = self.table.lock().await;
-                            if table.heartbeat(id, session, hints, Instant::now())? {
+                            if table.leave(id, session) {
                                 self.publish(&table);
                             }
+                            return Ok(());
                         }
-                        send(&mut tx, Frame::Pong).await?;
+                        _ => bail!("expected heartbeat or leave"),
                     }
-                    Frame::Leave => {
-                        let mut table = self.table.lock().await;
-                        if table.leave(id, session) {
-                            self.publish(&table);
-                        }
-                        return Ok(());
-                    }
-                    _ => bail!("expected heartbeat or leave"),
                 }
             }
+        };
+        // A queued table lock in either loop must keep getting polled while the other waits.
+        tokio::select! {
+            result = feed => result,
+            result = membership => result,
         }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn catalog_waiter_does_not_block_roster() -> Result<()> {
+    use iroh::{EndpointAddr, endpoint::presets::Minimal};
+
+    let server = Endpoint::builder(Minimal)
+        .bind_addr("127.0.0.1:0")?
+        .alpns(vec![ALPN.to_vec()])
+        .bind()
+        .await?;
+    let peer = Endpoint::builder(Minimal)
+        .bind_addr("127.0.0.1:0")?
+        .bind()
+        .await?;
+    let addr = EndpointAddr::new(server.id()).with_ip_addr(server.bound_sockets()[0]);
+    let (client, incoming) = tokio::join!(peer.connect(addr, ALPN), async {
+        server.accept().await.unwrap().await
+    });
+    let client = client?;
+    let (mut tx, rx) = client.open_bi().await?;
+    let mut rx = input(rx);
+    let root = tempfile::tempdir()?;
+    let auth = Authority::open(Enrollment::Shared, None, None, Some(root.path().into()))?;
+    auth.activate();
+    let mesh = Mesh {
+        origins: vec!["https://server:8443/".parse()?],
+        secret: "private".into(),
+    };
+    send(
+        &mut tx,
+        Frame::Join {
+            name: "peer".into(),
+            secret: mesh.secret.clone(),
+            hints: hints(&peer),
+        },
+    )
+    .await?;
+    let dir = Directory::new(
+        &server,
+        Arc::new(mesh),
+        Arc::new(auth),
+        watch::channel(None).0,
+    );
+    let serving = dir.accept(incoming?);
+    tokio::pin!(serving);
+    tokio::select! {
+        result = &mut serving => bail!("join stopped: {result:?}"),
+        first = timeout(HEARTBEAT, read(&mut rx)) => assert!(matches!(first??, Frame::Roster(_))),
+    }
+
+    // Force the catalog to queue first, then make the roster branch ready.
+    let locked = dir.table.lock().await;
+    dir.authority.templates.send_replace(Some(Arc::default()));
+    assert!(futures_util::poll!(&mut serving).is_pending());
+    dir.publish(&locked);
+    assert!(futures_util::poll!(&mut serving).is_pending());
+    drop(locked);
+
+    let receive = async {
+        let mut feed = input(client.accept_uni().await?);
+        assert_eq!(feed.next().await.unwrap()?, "{}");
+        assert!(matches!(read(&mut rx).await?, Frame::Roster(_)));
+        Ok(())
+    };
+    tokio::select! {
+        result = serving => bail!("membership stopped: {result:?}"),
+        result = timeout(HEARTBEAT, receive) => result?,
     }
 }
 
@@ -311,16 +415,25 @@ async fn session(
     origin: &RelayUrl,
     health: &Health,
     routes: &Publisher,
+    catalog: &templates::Feed,
     attempt: &mut u32,
     stop: &CancellationToken,
 ) -> Result<()> {
-    let (_conn, mut tx, mut rx) = tokio::select! {
+    let (conn, mut tx, mut rx) = tokio::select! {
         _ = stop.cancelled() => return Ok(()),
         result = timeout(HEARTBEAT * 3, join(endpoint, mesh, name, origin, routes)) => result??,
     };
     let mut addr = endpoint.watch_addr();
     let mut clock = interval(HEARTBEAT);
     let mut joined = false;
+    let feed = async {
+        let mut stream = input(conn.accept_uni().await?);
+        while let Some(line) = stream.next().await {
+            catalog.send_replace(Some(Arc::new(templates::parse(line?.as_bytes())?)));
+        }
+        bail!("template feed ended")
+    };
+    tokio::pin!(feed);
     let mut last = tokio::time::Instant::now();
     loop {
         tokio::select! {
@@ -334,6 +447,7 @@ async fn session(
                 return Ok(());
             }
             _ = tokio::time::sleep_until(last + HEARTBEAT * 3) => bail!("control timeout"),
+            result = &mut feed, if joined => return result,
             _ = clock.tick(), if joined => send(&mut tx, Frame::Heartbeat(hints(endpoint))).await?,
             _ = addr.updated(), if joined => send(&mut tx, Frame::Heartbeat(hints(endpoint))).await?,
             frame = read(&mut rx) => {
@@ -368,6 +482,7 @@ pub async fn follow(
     mesh: Arc<Mesh>,
     name: String,
     routes: Publisher,
+    catalog: templates::Feed,
     health: Arc<Health>,
     stop: CancellationToken,
 ) -> Result<()> {
@@ -380,6 +495,7 @@ pub async fn follow(
             origin,
             &health,
             &routes,
+            &catalog,
             &mut attempt,
             &stop,
         )
@@ -387,6 +503,7 @@ pub async fn follow(
         else {
             break;
         };
+        catalog.send_replace(None);
         health.lost(&e.to_string());
         if routes
             .borrow()

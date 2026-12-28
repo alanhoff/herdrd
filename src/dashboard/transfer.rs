@@ -740,8 +740,10 @@ async fn listing(hub: &Arc<Workspace>) -> Result<Value> {
                 if matches!(fs::try_exists(file.path()).await, Ok(false)) {
                     continue;
                 }
-                list.push(json!({"id":id,"name":"Transfer unavailable","phase":"blocked",
-                    "error":"This transfer record could not be read."}));
+                list.push(
+                    json!({"id":id,"name":"Transfer unavailable","phase":"blocked",
+                    "error":"This transfer record could not be read."}),
+                );
                 continue;
             }
         };

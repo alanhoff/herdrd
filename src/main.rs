@@ -9,7 +9,9 @@ mod ipc;
 mod registry;
 mod relay;
 mod roster;
+mod templates;
 mod tunnel;
+mod update;
 #[cfg(windows)]
 mod windows;
 
@@ -78,6 +80,8 @@ enum Cli {
     /// Manage this account's always-on service.
     #[command(subcommand)]
     Daemon(daemon::Command),
+    /// Update this account's herdrd and hc to the latest stable releases.
+    Update,
     #[command(flatten)]
     Operator(admin::Request),
     #[command(hide = true)]
@@ -96,6 +100,7 @@ struct Daemon {
     mesh: Mesh,
     name: Option<String>,
     dashboard: Option<config::Dashboard>,
+    mcp: Option<config::Mcp>,
     server: Option<Hosting>,
     invitation: Option<String>,
     ca: Vec<CertificateDer<'static>>,
@@ -134,10 +139,16 @@ impl Daemon {
                     secret: config::credential(None, cfg.server.secret_file.as_deref())
                         .context("check server.secret_file")?,
                 };
+                ensure!(
+                    cfg.mcp.as_ref().and_then(|m| m.auth)
+                        != Some(blake3::hash(mesh.secret.as_bytes())),
+                    "use a separate MCP token"
+                );
                 Self {
                     mesh,
                     name,
                     dashboard: cfg.dashboard,
+                    mcp: cfg.mcp,
                     ca,
                     invitation: None,
                     server: Some(Hosting {
@@ -180,6 +191,7 @@ impl Daemon {
                     mesh,
                     name: Some(name),
                     dashboard: None,
+                    mcp: None,
                     ca,
                     server: None,
                     invitation,
@@ -195,6 +207,10 @@ impl Daemon {
 }
 
 fn main() -> Result<ExitCode> {
+    let _ = iroh_relay::tls::default_provider()
+        .as_ref()
+        .clone()
+        .install_default();
     let cli = Cli::parse();
     let logger: &'static Diagnostics = match &cli {
         #[cfg(any(windows, target_os = "macos"))]
@@ -215,6 +231,13 @@ fn main() -> Result<ExitCode> {
                 ExitCode::from(255)
             }
         });
+    }
+    if matches!(cli, Cli::Update) {
+        println!("{}", update::maintain(true)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(cli, Cli::Operator(admin::Request::Doctor { .. })) {
+        update::maintain(false)?;
     }
     if let Cli::Operator(command) = cli {
         return admin::call(command);
@@ -285,6 +308,7 @@ async fn run(
         mesh,
         name,
         dashboard,
+        mcp,
         server,
         invitation,
         ca,
@@ -346,41 +370,27 @@ async fn run(
         endpoint.network_change().await;
     }
     let (publish, routes) = watch::channel(None);
-    let bindings = dashboard
-        .as_ref()
+    let bindings = (dashboard.is_some() || mcp.is_some())
+        .then_some(())
         .and(socket.as_ref())
         .map(|_| registry::Bindings::new(endpoint.id(), routes.clone()));
     let web_tasks = tokio_util::task::TaskTracker::new();
     let directory = if let Some((bind, tls, authority)) = host {
-        let mut http = Default::default();
-        if let Some(settings) = dashboard {
-            let origin = mesh.primary().as_str();
-            let workspace = bindings
-                .clone()
-                .map(|b| {
-                    dashboard::Workspace::new(
-                        b,
-                        live.clone(),
-                        settings.auth.map(|l| l.operator),
-                        stop.clone(),
-                        web_tasks.clone(),
-                    )
-                })
-                .transpose()?;
-            dashboard::register(
-                &mut http,
-                settings,
-                live.clone(),
-                origin,
-                authority.mode,
-                workspace,
-            );
-            log::info!("dashboard: {origin}dashboard");
-        }
+        let site = dashboard::Site::new(
+            dashboard,
+            mcp,
+            mesh.primary().as_str(),
+            authority.mode,
+            relay::client(&endpoint)?,
+            live.clone(),
+            bindings.clone(),
+            web_tasks.clone(),
+            stop.clone(),
+        )?;
         workers.spawn(relay::serve(
             bind,
             tls,
-            http,
+            move |req| Box::pin(site.clone().handle(req)),
             mesh.clone(),
             authority.clone(),
             endpoint.clone(),
@@ -405,7 +415,15 @@ async fn run(
     } else {
         None
     };
+    let catalog = directory
+        .as_ref()
+        .map_or_else(|| watch::channel(None).0, |d| d.authority.templates.clone());
     let peer = if let Some((listener, dir)) = socket {
+        workers.spawn(templates::sync(
+            catalog.subscribe(),
+            health.clone(),
+            stop.clone(),
+        ));
         let peer = Peer {
             endpoint: endpoint.clone(),
             routes: routes.clone(),
@@ -446,6 +464,7 @@ async fn run(
             mesh,
             name.unwrap(),
             publish,
+            catalog,
             health,
             stop.clone(),
         ));

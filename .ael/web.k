@@ -9,7 +9,7 @@ ael.Requirement("web_development") {
 
 ael.Requirement("dashboard") {
     title = "Opt-in dashboard"
-    statement = "A top-level dashboard mapping enables the bundled dark-only dashboard at /dashboard on the existing HTTPS server. Omission or the connect role exposes no dashboard. Require either auth: false or auth with a nonempty username and password."
+    statement = "A top-level dashboard mapping enables the bundled dark-only dashboard at /dashboard on the existing HTTPS server. Omission or the connect role exposes no dashboard. Require auth: false, username and password, or signed SSO exclusively."
     description = "Operate: the operator signs in with two labeled fields and one primary action in the existing dark Native Shell layout. Use default theme tokens, masked password entry, keyboard submission, focus and press feedback, inline errors and a busy state. Offer sign out only for an authenticated session."
 }
 
@@ -23,26 +23,27 @@ ael.Component("web") {
     title = "Native Shell dashboard"
     statement = "Serve the embedded Native Shell client and sessions. Dispatch a fixed set of operator actions in process without exposing the local IPC protocol or mesh credentials."
     description = "Run herdrd server with dashboard enabled for the full application. Run nsh package --target web to build .nsh/out/herdrd/."
-    uses = [ref.component("config"), ref.component("admin"), ref.component("registry"), ref.component("roster")]
-    implements = [ref.interface("browser_stream")]
+    uses = [ref.component("config"), ref.component("admin"), ref.component("registry"), ref.component("roster"), ref.component("templates"), ref.component("installer")]
+    implements = [ref.interface("browser_stream"), ref.interface("mcp")]
     preserves = [ref.invariant("identity"), ref.invariant("browser_no_replay")]
-    satisfies = [ref.requirement("web_development"), ref.requirement("dashboard"), ref.requirement("dashboard_operations"), ref.requirement("browser_design")]
+    satisfies = [ref.requirement("web_development"), ref.requirement("dashboard"), ref.requirement("dashboard_operations"), ref.requirement("browser_design"), ref.requirement("operator_guide")]
 }
 
 ael.Operation(ref.component("web"), "serve") {
     title = "Serve dashboard"
-    statement = "Register the sign-in shell and assets under /dashboard. Require a valid session for all operator data and actions unless dashboard.auth is explicitly false. False grants full dashboard access to everyone who can reach it."
-    description = "Only POST /dashboard/api/session accepts Basic credentials over TLS, independent of relay bearer tokens. Throttle failed attempts without identifying the wrong field. Issue a random HttpOnly, Secure, SameSite=Strict cookie scoped to the dashboard API, check expiry on the server and revoke it on DELETE /dashboard/api/session. Do not cache API responses."
+    statement = "Serve the shell and assets under /dashboard. Require a valid password session or verified SSO identity for operator data and actions unless dashboard.auth is explicitly false. False grants full dashboard access to everyone who can reach it."
+    description = "Only password mode exposes /dashboard/api/session. POST accepts Basic credentials over TLS, independent of relay bearer tokens. Throttle failed attempts without identifying the wrong field. Issue a random HttpOnly, Secure, SameSite=Strict cookie scoped to the dashboard API, check expiry on the server and revoke it on DELETE. SSO checks signed assertions instead, including assets and upgrades. Do not cache API responses."
     effects = ["io"]
-    calls = [ref.component("admin").operation("dispatch"), ref.component("web").operation("control"), ref.component("web").operation("view"), ref.component("web").operation("transfer")]
+    calls = [ref.component("admin").operation("dispatch"), ref.component("web").operation("control"), ref.component("web").operation("view"), ref.component("web").operation("transfer"), ref.component("web").operation("sso"), ref.component("installer").operation("update")]
     satisfies = [ref.requirement("dashboard"), ref.requirement("dashboard_operations")]
 }
 
 ael.Decision("dashboard_operator") {
     title = "Use the live operator behind fixed dashboard routes"
     statement = "GET state shares status and members with the CLI. POST invite, revoke and ping require action-specific request headers and use the existing operator checks. Issue a token only in the uncached invite response. Build the connect command from the configured HTTPS origin, validated name and one-use token. Keep the token out of URLs, logs and persistent browser storage."
-    rationale = "The live operator owns health and membership, including active-server and access policy decisions. The synchronous relay handlers must yield their Tokio worker while waiting for these operations. A provider of external access controls may deliberately disable dashboard authentication."
-    description = "Only the named active hub offers typed, explicitly targeted hc actions including launching programs and bounded commands. Require deliberate shell interpretation. Disabling sign-in grants full execution and file access. Relay, discovery and tunnel handlers never execute user commands."
+    rationale = "The live operator owns health and membership, including active-server and access policy decisions. Async HTTPS dispatch lets Hyper keep driving request bodies and relay upgrades while awaiting actions."
+    description = """POST /dashboard/api/templates takes {action: list|get|put|remove, name?: string, content?: string}. POST /dashboard/api/update takes {} for this server. Both work on named and unnamed servers. Require application/json and the exact browser Origin (dashboard.origin or the public server HTTPS origin) before reading either request or producing effects, otherwise 403. Bound JSON bodies to 1 MiB and template text to 64 KiB. Return uncached JSON results or errors. A remote update uses the action stream with a pinned peer and the literal shell line herdrd update, without caller-supplied arguments or template expansion.
+Only the named active hub offers typed, explicitly targeted hc actions including launching programs and bounded commands. Require deliberate shell interpretation. Disabling sign-in grants full execution and file access. Relay, discovery and tunnel handlers never execute user commands."""
     rejected_alternatives = { generic_rpc = "An arbitrary RPC or IPC proxy would expose unrelated commands and bypass per-target policy.", mock_roster = "Machine actions and health must reflect the running installation." }
     motivated_by = [ref.requirement("dashboard_operations"), ref.requirement("devices"), ref.requirement("diagnostics")]
     governs = [ref.component("web")]
@@ -50,9 +51,9 @@ ael.Decision("dashboard_operator") {
 
 ael.Decision("dashboard_sessions") {
     title = "Keep dashboard sessions in memory"
-    statement = "An opaque browser cookie identifies an eight-hour server-side session. Expire on the earlier of wall and monotonic deadlines, including sleep. Stopping the dashboard discards all sessions."
+    statement = "In password mode an opaque browser cookie identifies an eight-hour server-side session. Signed gateway requests expire with their assertion. Expire on the earlier of wall and monotonic deadlines, including sleep. Stopping the dashboard discards all sessions."
     description = "The hub and configured operator identity own receipts and manifests independently of session tokens. Sign-in disabled means one distinct shared owner. Recheck authority on every lookup and resume; never inherit jobs across a principal, authentication mode or hub change."
-    rationale = "The relay's synchronous HTTPS handlers can verify a sign-in header without blocking on a request body. Server-side sessions support sign-out and credential changes without persistent storage or credentials in browser storage."
+    rationale = "Server-side sessions support sign-out and credential changes without persistent storage or credentials in browser storage. SSO clients instead depend on their upstream gateway for sign-in and sign-out."
     rejected_alternatives = { separate_listener = "The operator wants one hostname, port and certificate.", client_only = "A client-only screen would leave the dashboard content public." }
     motivated_by = [ref.requirement("dashboard")]
     governs = [ref.component("web")]
@@ -133,6 +134,7 @@ ael.Requirement("browser_e2e") {
     B14 · Activity: Filter events, wait for readiness, trigger exit/error, grant or deny notifications, miss events, reconnect and restart hc. One record per terminal, current status, no repeated notifications or false readiness. Sequence baseline resets after restart.
     B15 · Workflows: Reopen favorites, presets, notes and project data. Race two edits. Launch on three targets with one failure and retry only it. Distinguish a rejected launch from an uncertain one. Recover a failed status lookup without relaunching. Version conflicts surface. No stored secrets. Correct per-target results and one execution on each successful machine.
     B16 · Responsive UX: Complete the main workflow by keyboard and on a narrow touch screen. Exercise focus, zoom, long labels, banners and mobile keyboard. No unreachable action, clipped confirmation or retargeting. Focus and selection survive roster refresh. Capture Impeccable evidence after the core reports its new grid and output is painted.
+    B17 · Operator surfaces: In the disposable hub compare dashboard edits with the library seen through MCP and actual hc files on the peers. Include conflicting local content, an unrelated file and deletion while offline. Distinguish server and peer upgrades by the reported versions and peer terminal. With signed gateway identity open the dashboard and Programs, reject unsigned headers and cross-origin writes, and verify password sign-in is absent.
     Exercise Chromium, including packaged 100 MB upload and download in slice 0. Run only scoped cases on the current host locally. In CI/CD cover B08-B09 per hub OS and B08-B12 per peer OS on Linux, macOS and Windows. Run the native cases once per OS, using the x64 GNU build for Linux rather than repeating on every archive target. Prove actual holds, drops, lost replies, isolation, failover and saturation. Compare target, execution counts, captured input and file digests. Record gaps rather than infer passes."""
 }
 ael.Invariant("browser_no_replay") {
@@ -148,7 +150,7 @@ ael.Interface("browser_stream") {
     title = "Dashboard action stream"
     mechanism = "stream"
     statement = "The dashboard accepts only authorized, typed actions and bounded streams from the permitted browser origin."
-    description = """GET /dashboard/api/stream validates exact HTTPS Origin, upgrade and session policy before 101. Handle work only after handoff. The synchronous Iroh handler cannot wait for bodies or slow responses. Separate control and events from viewer and bulk connections. The first JSON object selects the stream. Correlate finite JSON actions by ID, target endpoint and core. Return a receipt, result or scoped error. Reject unknown methods, malformed or oversized messages. Send raw PTY output and bounded file chunks as binary frames. Label input with viewer generation, freshness token and batch sequence. Acknowledge consumed output; cap queues and terminate lagging viewers for a fresh paint.
+    description = """GET /dashboard/api/stream validates exact HTTPS Origin, upgrade and session policy before 101. Handle work only after handoff. Separate control and events from viewer and bulk connections. The first JSON object selects the stream. Correlate finite JSON actions by ID, target endpoint and core. Return a receipt, result or scoped error. Reject unknown methods, malformed or oversized messages. Send raw PTY output and bounded file chunks as binary frames. Label input with viewer generation, freshness token and batch sequence. Acknowledge consumed output; cap queues and terminate lagging viewers for a fresh paint.
     Recheck access per action and close affected streams on loss. Ignore stale replies. No credentials, paths, keys, file or command payloads in logs or URLs. Drop unsent input and clear protected content on sign-out. Stop and reap PTY viewers on detach without killing programs. Bound children by call deadlines and hub shutdown. Retain an authorized quick execution through browser-only loss. Rebuild event baselines on missed notifications; filter every list and event on the hub.
     A pending reply carries pending:true. Errors carry display text and uncertain:true when the effect cannot be established. Keep that flag in the receipt. A missing receipt after restart is also uncertain. Never infer certainty from a translated message or treat a failed lookup as proof of failed execution."""
     delivery = "Ordered per connection. Reconnect by lookup, never by automatic resubmission."
@@ -284,6 +286,9 @@ ael.Operation(ref.component("proof"), "browser") {
     Restart the core, lose a kept program, stop the active hub with UDP blocked, promote the standby and return the former leader. Before stopping the original hub, require a selected relay at the hub or the corresponding inbound connection on alpha, actual UDP drops and a fresh browser read of the surviving program after partition and packet loss. Separate sign-in from mesh recovery. Verify grants, revocation and identities. Check the promoted hub's queue even when collapsed. No silent job migration or replay.
     Flood a terminal, stall an observer and transfer a large file while using another terminal. Bounded queues, responsive input, no memory growth proportional to the file, and clean repaint or explicit disconnect for the slow viewer.
 
+    B17, 2026-12-28, scoped manual observations on Linux during 0.3.0 development. Packaged dashboard, Chrome and hc 0.1.23 in four separate homes. A CLI template appeared on all machines. A dashboard edit replaced an edited peer file, retained personal.md and MCP removal reached an offline peer after reconnect. MCP discovery, skill, agent launch, terminal, exec, outcome, copy, conditional edit and workflow save used the live hub. A local HTTPS JWKS issuer with an RS256 assertion opened Machines and Programs without password controls. The password endpoint returned 404, an unsigned email header and foreign Origin returned 403. A signed same-origin library request returned 200.
+    Health and a peer update showed current installations. With a template named herdrd, a peer update still exited 0 with the installed versions and no template. In a separate empty account doctor installed the verified core and created the login path. A waiting supervisor noticed executable replacement and requested restart. This did not change a live installation, register a system service, exercise a real Cloudflare account or demonstrate an upgrade from an earlier release.
+
     Release run 52284428838: 18 min 04 s with cold Native Shell and Windows dependency caches. The longest Chromium shard was 4 min 14 s. All Linux and macOS shards passed. Windows failed only on the two larger-grid Observe repaints. After gating the viewer on the resize event, Linux passed the 5 s outage, phone takeover and shell reattachment with no flashes across 223 frames.
 
     Review corrections, 2026-12-28, Linux, one Chromium worker and the packaged HTTPS dashboard. These are separate targeted observations on the affected builds, not a full-suite rerun.
@@ -329,7 +334,7 @@ impl.Bind(_reg.operation("pin")) {
     code = [impl.symbol("Bindings::pin"), impl.symbol("Pin::valid"), impl.symbol("Pin::invalidated")]
 }
 impl.Bind(_stream) {
-    code = [impl.symbol("register", file="src/dashboard/stream.rs"), impl.symbol("Workspace::serve"), impl.file("web/control.ts")]
+    code = [impl.symbol("upgrade", file="src/dashboard/stream.rs"), impl.symbol("Workspace::serve"), impl.file("web/control.ts")]
 }
 impl.Bind(_web.state("receipts")) {
     code = [impl.symbol("Receipts"), impl.symbol("Receipts::lookup"), impl.symbol("Receipts::finish")]
@@ -381,7 +386,8 @@ impl.Bind(ref.requirement("browser_workflows")) { verified_by = [_agents, _lost,
 impl.Bind(ref.requirement("browser_design")) { verified_by = [_views, _saved] }
 impl.Bind(ref.invariant("browser_no_replay")) { verified_by = [_auth_proof, _lost, _terminal, _ranges, _mesh] }
 impl.Bind(ref.requirement("browser_e2e")) {
-    verified_by = [_auth_proof, _machines, _programs, _lost, _terminal, _files, _ranges, _agents, _saved, _views, _mesh]
+    verified_by = [_auth_proof, _machines, _programs, _lost, _terminal, _files, _ranges, _agents, _saved, _views, _mesh,
+        impl.file("e2e/lab.py", purpose="B17 manual isolated HTTPS and four-account lab. Results in operation.proof::browser; not an automated browser case.")]
     unverified = [impl.Gap { reason = "No native macOS worker or physical touch device here. Windows browser file operations require a clean worker: the local core resolves an older installed herdrd on its account PATH. Direct NTFS utility evidence does not establish browser parity. Native CI is configured, not a local result." },
         impl.Gap { reason = "B01 exercises disabled and unnamed servers but not an HTTPS request to a connect-only process. B02 backdates the invite on disk instead of waiting for its configured lifetime." },
         impl.Gap { reason = "B08–B09 inject browser freeze and socket outages. No hardware sleep or physical network handoff was exercised. B12 exhausts Chromium storage quota, not the peer or hub filesystem. Neither a crash partway through writing a staging claim nor a ZIP reaching its 90 s limit was injected." }]

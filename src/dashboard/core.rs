@@ -265,6 +265,19 @@ impl Core {
             "put" => ("terminal.put", &["terminal", "name", "data"]),
             "file" => ("file.read", &["path", "offset", "limit"]),
             "edit" => ("file.edit", &["path", "edits"]),
+            "file.create" => {
+                let data = BASE64.decode(
+                    p["data"]
+                        .as_str()
+                        .context("Missing file contents")?
+                        .as_bytes(),
+                )?;
+                ensure!(data.len() <= 65536, "Use a transfer for larger files");
+                let bytes = self
+                    .utility(pin, json!({"op":action, "path":text(&p,"path")?}), &data)
+                    .await?;
+                return Ok(serde_json::from_slice(&bytes)?);
+            }
             "overwrite" => ("file.write", &["path", "data"]),
             "document" => ("doc.get", &[]),
             "save" => ("doc.set", &["version", "value"]),
@@ -357,6 +370,38 @@ impl Core {
         }
         if method.starts_with("doc.") {
             p["name"] = json!("herdrd-dashboard");
+        }
+        if action == "save" {
+            let project = p["value"]
+                .as_object()
+                .context("Missing workflow document")?;
+            for (field, value) in project {
+                let valid = match field.as_str() {
+                    "notes" => value.is_string(),
+                    "presets" => value.as_array().is_some_and(|items| {
+                        items.iter().all(|preset| {
+                            preset["name"].is_string()
+                                && preset["cwd"].is_string()
+                                && preset["keep"].is_boolean()
+                                && preset["argv"].as_array().is_some_and(|a| {
+                                    !a.is_empty() && a.iter().all(Value::is_string)
+                                })
+                        })
+                    }),
+                    "favorites" => value.as_array().is_some_and(|items| {
+                        items.iter().all(|link| {
+                            ["name", "endpoint", "core"]
+                                .iter()
+                                .all(|&k| link[k].is_string())
+                                && ["path", "terminal"]
+                                    .iter()
+                                    .all(|&k| link.get(k).is_none_or(Value::is_string))
+                        })
+                    }),
+                    _ => false,
+                };
+                ensure!(valid, "Invalid workflow field: {field}");
+            }
         }
         self.call(pin, method, p).await
     }

@@ -1,4 +1,5 @@
 use std::{
+    io::Read,
     process::ExitCode,
     sync::{Arc, Mutex},
     time::Duration,
@@ -24,7 +25,7 @@ use crate::{
     config,
     discovery::Directory,
     health::{self, Health},
-    ipc,
+    ipc, templates,
     tunnel::Peer,
 };
 
@@ -52,6 +53,9 @@ pub(crate) fn expiry(input: &str) -> Result<u64, String> {
 pub enum Request {
     #[command(skip)]
     Service,
+    /// Manage the active server's shared hc templates.
+    #[command(subcommand)]
+    Templates(templates::Command),
     /// Issue a single-use invitation on the active server. Protect its stdout.
     Invite {
         #[arg(long, default_value="10m", value_parser=expiry)]
@@ -190,9 +194,23 @@ pub fn query(request: &Request) -> Result<Reply> {
         })
 }
 
-pub fn call(request: Request) -> Result<ExitCode> {
+pub fn call(mut request: Request) -> Result<ExitCode> {
+    if let Request::Templates(templates::Command::Put { content, .. }) = &mut request {
+        std::io::stdin()
+            .take(templates::LIMIT as u64 + 1)
+            .read_to_string(content)?;
+        anyhow::ensure!(content.len() <= templates::LIMIT, "template exceeds 64 KiB");
+    }
     let Reply { ok, result } = query(&request)?;
     match request {
+        Request::Templates(templates::Command::Get { .. }) => {
+            print!("{}", result.as_str().unwrap())
+        }
+        Request::Templates(templates::Command::List) => {
+            for name in result.as_array().unwrap() {
+                println!("{}", name.as_str().unwrap());
+            }
+        }
         Request::Invite { .. } | Request::Revoke { .. } => println!("{}", result.as_str().unwrap()),
         Request::Members { json: false } => {
             for member in result.as_array().unwrap() {
@@ -242,6 +260,18 @@ impl Operator {
             None => ("peer", self.health.control()),
         };
         let mut issues = self.health.registry_errors.lock().unwrap().clone();
+        if let Some(error) = self.health.template_error.lock().unwrap().clone() {
+            issues.push(error);
+        }
+        if self
+            .directory
+            .as_ref()
+            .is_some_and(|d| d.authority.active() && d.authority.templates.borrow().is_none())
+        {
+            issues.push(
+                "template catalog unavailable; check templates.json and restart the server".into(),
+            );
+        }
         if control["connected"] == false {
             issues.push(format!(
                 "control disconnected: {}",
@@ -273,7 +303,7 @@ impl Operator {
                 }));
             }
         }
-        json!({"id": me, "name": name, "role": role, "control": control,
+        json!({"version": env!("CARGO_PKG_VERSION"), "id": me, "name": name, "role": role, "control": control,
                "network": network, "peers": peers, "healthy": issues.is_empty(), "issues": issues})
     }
 
@@ -281,6 +311,10 @@ impl Operator {
         let server = || self.directory.as_ref().context("requires server role");
         let result = match request {
             Request::Service => unreachable!(),
+            Request::Templates(command) => {
+                let authority = server()?.authority.clone();
+                tokio::task::spawn_blocking(move || authority.manage_templates(command)).await??
+            }
             Request::Invite { name, expires } => {
                 let auth = server()?.authority.clone();
                 Value::String(
@@ -344,7 +378,10 @@ impl Live {
     }
 
     async fn handle(state: &Mutex<Self>, socket: ipc::Stream) -> Result<()> {
-        let mut reader = FramedRead::new(socket, LinesCodec::new_with_max_length(4096));
+        let mut reader = FramedRead::new(
+            socket,
+            LinesCodec::new_with_max_length(templates::MAX_CATALOG),
+        );
         let line = reader.next().await.context("empty operator request")??;
         let reply = Self::dispatch(state, serde_json::from_str(&line)?)
             .await

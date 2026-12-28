@@ -1,5 +1,7 @@
 import { resource, signal, Text, View } from "nsh";
 import type { Snapshot } from "./Dashboard";
+import type { Attach } from "./Programs";
+import { Update } from "./Update";
 import { message, type Line, type Workspace } from "./control";
 import { Action, Detail, formatBytes, Notice, Status } from "./ui";
 
@@ -13,7 +15,7 @@ function duration(seconds:number) {
   return Math.floor(seconds/3600)+" h "+Math.floor(seconds%3600/60)+" min";
 }
 
-export function Overview(props:{data:Snapshot;client:Workspace;line:Line}) {
+export function Overview(props:{data:Snapshot;client:Workspace;line:Line;attach:Attach}) {
   const target=()=>props.line.target;
   const connected=()=>props.client.connected(target());
   const member=()=>props.data.members?.find(m=>m.id===target().endpoint);
@@ -42,6 +44,9 @@ export function Overview(props:{data:Snapshot;client:Workspace;line:Line}) {
         <Detail label="Programs" value={status()!.live+" live · "+status()!.finished+" finished"} />
       </>}
       <Notice error={status.error()?message(status.error()):""} />
+      {!props.line.local && <View class="mt-3">
+        <Update peer={{ client: props.client, line: props.line, attach: props.attach }} refresh={() => status.refetch()} />
+      </View>}
     </View>
     <View class="gap-2 border-t border-border pt-4">
       <View class="flex-row flex-wrap items-center justify-between gap-2">

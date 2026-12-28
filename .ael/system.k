@@ -21,7 +21,7 @@ ael.Requirement("join_once") {
 }
 ael.Requirement("server_roles") {
     title = "Server roles"
-    statement = "Foreground server --bind ADDR serves HTTPS discovery and encrypted relay traffic. Unnamed means no machine, wrap socket, hc ALPN or hc invocation. Only explicit --name NAME enables the same peer facilities as connect, in process, listed exactly once by others and never registered to itself."
+    statement = "Foreground server --bind ADDR serves HTTPS discovery and encrypted relay traffic. Unnamed means no machine, wrap socket, hc ALPN or core operations. Explicit installation maintenance may install or update hc without joining the mesh. Only explicit --name NAME enables the same peer facilities as connect, in process, listed exactly once by others and never registered to itself."
 }
 ael.Requirement("service") {
     title = "Always-on service"
@@ -90,7 +90,13 @@ ael.Constraint("distribution") {
     category = "platform"
     scope = [_app, _proof]
     statement = "Preserve PROMPT.md. Ship one stable Rust 2024 MIT binary, Cargo.lock, license, private-state ignores, short README with example YAML paths and reproducible Dockerfile/compose.yaml. Use Tokio, clap, Serde, serde-saphyr and matching Iroh and iroh-relay 1.7.0 (server), no second QUIC stack."
-    description = "Keep the herdrd version aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds and the Chromium matrix pass. Reduce push-to-publication time by at least 70% against the 38 min 05 s push-to-end-of-checks baseline (run 52271821357, publication blocked). Target at most 685 s from workflow creation to published release. Count runner queues, cache work, packaging and checks. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
+    description = "Keep herdrd 0.3.0 aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds and the Chromium matrix pass. Reduce push-to-publication time by at least 70% against the 38 min 05 s push-to-end-of-checks baseline (run 52271821357, publication blocked). Target at most 685 s from workflow creation to published release. Count runner queues, cache work, packaging and checks. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
+}
+ael.Constraint("development_isolation") {
+    title = "Keep production accounts untouched"
+    category = "policy"
+    scope = [_app, _proof, ref.component("installer"), ref.component("templates")]
+    statement = "Use disposable account directories, labs and processes for development and captures. Do not install over, update, restart, register or edit the user's live binaries, PATH, services, core sessions or templates."
 }
 ael.Constraint("gates") {
     title = "Gates"
@@ -102,7 +108,7 @@ ael.Constraint("pinned_core") {
     title = "Pinned core"
     category = "compatibility"
     scope = [_tunnel, _registry, _proof, ref.component("web")]
-    statement = "Install unmodified herdr-core 0.1.23 matching the platform after published SHA-256 verification. hc, herdr-core and herdrd stay on the core's noninteractive PATH. Use the same local user, environment and core session. Never edit core files, fork or shim hc, or implement its commands, terminal, file or session protocols."
+    statement = "Pin unmodified herdr-core 0.1.23 in the reproducible labs. Install the latest stable platform build after published SHA-256 verification and delegate upgrades to hc without forcing a protocol generation change. hc, herdr-core and herdrd stay on the core's noninteractive PATH. Use the same local user, environment and core session. Never fork or shim hc, modify its internal state, or implement its commands, terminal, file or session protocols. The native user template directory is editable configuration."
 }
 ael.Constraint("private_mesh") {
     title = "Private mesh"
@@ -168,14 +174,14 @@ ael.Interface("control") {
     title = "Control"
     mechanism = "stream"
     compatibility = "herdrd/control/1"
-    delivery = "One bidirectional QUIC stream per completed control connection, one ordered UTF-8 JSON value per line (1 MiB read limit). Serde external tags: Join, Heartbeat and Roster are single-key objects; Leave, Pong, Rejected and Revoked are JSON strings."
+    delivery = "One bidirectional membership stream per completed control connection, one ordered UTF-8 JSON value per line (1 MiB read limit). Serde external tags: Join, Heartbeat and Roster are single-key objects; Leave, Pong, Rejected and Revoked are JSON strings. Only after admission, a separate server-to-member unidirectional stream carries the managed template catalog."
     statement = "Dial the bootstrapped ID through the trusted private relay. Join carries bearer, name and hints (direct SocketAddr list and home relay), never a claimed ID. Use verified remote_id, require shared secret or matching active device credential and enrolled name. Reply with full roster (active origin, rebuilding flag, revocations, policy and members with ID, name and hints) or rejection. Validate self, unique IDs and names, policy and every origin against local trust."
     description = "Client sends Heartbeat with current hints every 5 s and on address change. Server replies with Pong and pushes each change in order. Leave on clean client shutdown withdraws immediately. EOF, timeout, malformed, oversize or out-of-order data, supersession, slow or lagged subscriber: end that stream, not a Leave. Retry from bootstrap with last accepted view intact. Server shutdown is control loss, not an empty push. A verified Revoked or bootstrap 403 is definitive: withdraw all local routes, remove relays and stop control retries; the operator socket remains available."
 }
 ael.Interface("local_pipe") {
     title = "Local pipe"
     mechanism = "stream"
-    compatibility = "herdr-core 0.1.23 Unix and Windows via, default remote session"
+    compatibility = "herdr-core generation 1, exact 0.1.23 Unix and Windows via request, default remote session"
     statement = "hc appends one connection shell-line argument to the via target. Match the exact pinned Unix request on either platform; never execute or forward it. wrap writes 32 raw EndpointId bytes to the account and session Unix socket or local Windows named pipe. After a route check on Windows the daemon creates another private pipe, writes a random 16-byte raw nonce on the first pipe and waits for wrap to open the second using the nonce's lowercase hex suffix. Both pipes are local-only, scoped to the account SID and session, with owner verification."
     description = "Within the same setup deadline the daemon dials the peer and rechecks authorization. Only after remote readiness return byte 0x02 on the original connection. Invalid request, denied route or setup error closes without success; wrap exits nonzero. After READY only opaque hc bytes: stdin on the Windows second pipe or Unix write half, stdout on the original connection. Input EOF closes only the input direction; drain replies to stdout. Output EOF ends wrap. A broken pipe ends that request."
 }
@@ -202,6 +208,7 @@ ael.Interface("enroll") {
 ael.Interface("operator") {
     title = "Local operator"
     mechanism = "stream"
+    description = "Active server templates list/get/put/remove use the same operator dispatch. Put accepts up to 64 KiB of native Markdown via stdin. Allow up to 1 MiB for the JSON-escaped request. Bound server catalog storage separately. Doctor installs a missing hc on the CLI side before querying the live operator."
     statement = "Separate from wrap: Unix socket under the locked mode-0700 installation directory or SID-scoped local-only named pipe. Keep the service PID and config condition available even when the service is waiting without a mesh. One bounded newline-delimited JSON request and one JSON result or error then close. Same-account CLI only. Authoritative server alone issues invites, reports membership and revokes. Only an explicit invite prints a fresh token. Operational errors and unhealthy doctor return nonzero."
 }
 ael.Interface("echo") {
@@ -214,7 +221,7 @@ ael.Interface("echo") {
 ael.Component("app") {
     title = "App"
     statement = "CLI and task supervisor. Compose discovery, relay and optional peer at the entry point. Own native service registration, the config watcher, one Iroh accept loop and dispatch of completed ALPNs. At startup choose stderr or the native service log as the sink for herdrd diagnostics. Workers emit through the log crate without importing the application."
-    uses = [_config, _relay, _roster, _discovery, _registry, _tunnel, _admin, _access, _health, ref.component("web")]
+    uses = [_config, _relay, _roster, _discovery, _registry, _tunnel, _admin, _access, _health, ref.component("web"), ref.component("templates"), ref.component("installer")]
     satisfies = [ref.requirement("server_roles"), ref.requirement("join_once"), ref.requirement("service")]
 }
 ael.Component("config") {
@@ -240,7 +247,7 @@ ael.Component("roster") {
 ael.Component("discovery") {
     title = "Discovery"
     statement = "Serve and consume the ordered membership protocol. Own the server directory and the writer publishing an authenticated route view to local peer readers. No registration or execution."
-    uses = [_roster, _relay, _config, _access, _health]
+    uses = [_roster, _relay, _config, _access, _health, ref.component("templates")]
     forbids = [ael.Forbid(_registry) { per = [ref.decision("core_boundary")] }, ael.Forbid(_tunnel) { per = [ref.decision("core_boundary")] }, ref.component("web"), _app]
     implements = [ref.interface("control")]
     consumes = [ref.interface("origin")]
@@ -270,8 +277,8 @@ ael.Component("proof") {
 }
 ael.Component("access") {
     title = "Admission and leadership"
-    statement = "Own durable device authorization, invitation claims, revocation and the exclusive discovery writer lock. Expose current authorization to relay and discovery, no hc or network handling."
-    uses = [_config, _roster]
+    statement = "Own durable device authorization, invitation claims, revocation and the exclusive discovery writer lock. Load the template library under this same lock on promotion. Expose current authorization to relay and discovery, no hc or network handling."
+    uses = [_config, _roster, ref.component("templates")]
     forbids = [_registry, _tunnel, _relay, _discovery, _admin, _app]
     satisfies = [ref.requirement("devices"), ref.requirement("redundancy")]
 }
@@ -283,13 +290,13 @@ ael.Component("health") {
 ael.Component("admin") {
     title = "Local commands"
     statement = "Resolve same-account requests against the live daemon. Own local IPC and CLI formatting. Share operator dispatch with the dashboard, delegating mutations to the authoritative server and ping to the peer."
-    uses = [_config, _health, _discovery, _access, _roster, _tunnel]
+    uses = [_config, _health, _discovery, _access, _roster, _tunnel, ref.component("templates")]
     implements = [ref.interface("operator")]
 }
 
 ael.Config(_config, "settings") {
     title = "Settings"
-    description = "The optional dashboard shares server.bind and TLS. Only explicit dashboard.auth: false disables authentication; otherwise require a nonempty username without a colon and a nonempty password."
+    description = "Dashboard and MCP each require explicit independent auth on the server's TLS listener. dashboard.auth selects false, a nonempty username without a colon and nonempty password, or sso with HTTPS issuer, audience and optional HTTPS JWKS URL and assertion header. Optional dashboard.origin selects the gateway's HTTPS browser origin, not the enrollment origin. mcp.auth selects false or a dedicated nonempty token. Reject unknown fields, mixed methods and invalid secrets without quoting input."
     statement = "Read YAML from XDG_CONFIG_HOME/herdrd/config.yaml or ~/.config/herdrd/config.yaml (APPDATA/herdrd/config.yaml on Windows). CLI bind, url and credentials override file settings. Resolve server.bind, public_url, secret_file, tls_cert, tls_key, enrollment, policy and cluster_dir, peer.url and either secret_file or invite_file, optional ca_cert and additional relays. Only a service uses daemon.mode and daemon.name. Require a connect name; only an explicit server name enables a hub. Validate every origin, require invitation mode for policy and reject invalid selectors."
 }
 ael.State(_config, "key") {
@@ -339,7 +346,7 @@ ael.Operation(_config, "load") {
 ael.Operation(_app, "service") {
     title = "Supervise the configured role"
     statement = "Under the installation lock serve local diagnostics and read the default YAML by path once a second. Compare two stable content digests, not timestamps. Validate role, names, URLs, admission policy, credentials and TLS before stopping. A bad or missing file leaves the last live configuration in use or waits on cold start. Keep checking failed validation, even when only a referenced file was restored."
-    description = "No persistent config copy. Ignore identical content and clear degradation when the active bytes return. On a valid change coordinate shutdown and request a new process through the native manager. Retry startup errors with bounded backoff. Existing control retries handle outages; do not replay calls or override revocation."
+    description = "No persistent config copy. Ignore identical content and clear degradation when the active bytes return. On a valid change or installed executable replacement coordinate shutdown and request a new process through the native manager. Retry startup errors with bounded backoff. Existing control retries handle outages; do not replay calls or override revocation."
     calls = [_config.operation("load"), _app.operation("run"), _admin.operation("dispatch")]
     effects = ["io", "blocking"]
 }
@@ -347,7 +354,7 @@ ael.Operation(_app, "run") {
     title = "Run"
     statement = "Dispatch local commands without starting a daemon. Compose per-process health observations, private admin socket, roles, endpoint and peer listeners. Run admin, relay with QAD, accept loop, discovery and registry in independent supervised tasks. Directory maintenance owns the leadership loop; observations update in the owning workers, not detached monitors. Never await a probe in acceptance."
     description = "Report isolated connection errors without killing listeners. Fatal worker failure or INT/TERM triggers coordinated cancellation: stop admission, election and IPC, attempt Leave for connected clients, close endpoint and relays, end pumps, kill and reap outstanding children and join tasks. Hold the writer lock through shutdown. Run blocking storage outside async executor threads, including blocking regions for synchronous Iroh HTTP callbacks."
-    calls = [_relay.operation("serve"), _relay.operation("endpoint"), _discovery.operation("accept"), _discovery.operation("follow"), _discovery.operation("maintain"), _registry.operation("sync"), _tunnel.operation("listen"), _tunnel.operation("receive"), _admin.operation("dispatch"), ref.component("web").operation("serve")]
+    calls = [_relay.operation("serve"), _relay.operation("endpoint"), _discovery.operation("accept"), _discovery.operation("follow"), _discovery.operation("maintain"), _registry.operation("sync"), _tunnel.operation("listen"), _tunnel.operation("receive"), _admin.operation("dispatch"), ref.component("web").operation("serve"), ref.component("web").operation("mcp"), ref.component("templates").operation("sync")]
     effects = { forbids = ["blocking"] }
 }
 ael.Operation(_relay, "serve") {
@@ -402,6 +409,7 @@ ael.Operation(_access, "elect") {
 ael.Operation(_admin, "dispatch") {
     title = "Serve operator requests"
     interface = ref.interface("operator")
+    calls = [ref.component("templates").operation("manage")]
     statement = "Handle invite --expires, members, revoke, status, ping, doctor and private service inspection on local IPC independently of network acceptance. Query real path and heartbeat data, expose registration problems and distinguish impaired control from functioning direct paths. Reject requests for roles not running. Cancel workers on shutdown."
     effects = ["io"]
 }
@@ -415,6 +423,7 @@ ael.Operation(_tunnel, "ping") {
 ael.Operation(_discovery, "accept") {
     title = "Accept"
     interface = ref.interface("control")
+    description = "Race the entire admitted membership loop with the entire template feed. Keep polling both through every directory lock wait: suspending a queued feed inside a roster or heartbeat handler can strand the fair mutex ahead of that handler. Check current session and grant before each snapshot. Drop both on exit or stalled send. A member not reading the feed cannot block the membership loop."
     statement = "Bound first stream and Join, authenticate before mutation. Subscribe and join under the directory lock. Send full lists in order, acknowledge heartbeats and apply only current updates. A stale generation loses its stream. Explicit Leave removes only that session. Abrupt loss retains the lease."
     calls = [_roster.operation("change")]
     writes = [_discovery.state("directory"), _discovery.state("routes")]
@@ -431,6 +440,7 @@ ael.Operation(_discovery, "maintain") {
 ael.Operation(_discovery, "follow") {
     title = "Follow"
     interface = ref.interface("control")
+    description = "After joining, consume the ordered server uni stream of JSON maps, one line per snapshot up to 1 MiB, concurrently with membership. New snapshots replace the pending value for the peer worker. Missing feed means no change, never deletion. On invalid, oversized or broken frames reconnect without publishing partial state. Heartbeats and cancellation remain responsive while awaiting bytes."
     statement = "Rotate through the configured HTTPS origins on loss or standby, bootstrap the active server and dial its ID via its trusted home relay. Confirm remote_id after handshake, send Join and replace local routes on a validated full response. Watch address and home relay changes and heartbeat every 5 s. Detect unresponsive control, keep last view through failure, sleep with cancellable jittered backoff and rejoin."
     calls = [_relay.operation("bootstrap"), _roster.operation("retry")]
     writes = [_discovery.state("routes")]
@@ -603,7 +613,10 @@ impl.Bind(_roster) {
     owns = [impl.glob("src/roster.rs")]
     code = [impl.symbol("Table"), impl.symbol("Lease"), impl.symbol("Member"), impl.symbol("Roster"), impl.symbol("Hints")]
 }
-impl.Bind(_access) { owns = [impl.glob("src/access.rs")] }
+impl.Bind(_access) {
+    owns = [impl.glob("src/access.rs")]
+    code = [impl.symbol("Authority::manage_templates")]
+}
 impl.Bind(_admin) { owns = [impl.glob("src/admin.rs")] }
 impl.Bind(_health) {
     owns = [impl.glob("src/health.rs")]
@@ -687,7 +700,10 @@ impl.Bind(_discovery.state("routes")) { code = [impl.symbol("Routes"), impl.symb
 impl.Bind(ref.interface("control")) {
     code = [impl.symbol("ALPN", file="src/discovery.rs"), impl.symbol("Frame", file="src/discovery.rs"), impl.symbol("input"), impl.symbol("read"), impl.symbol("send", file="src/discovery.rs")]
 }
-impl.Bind(_discovery.operation("accept")) { code = [impl.symbol("Directory::accept"), impl.symbol("Directory::publish")] }
+impl.Bind(_discovery.operation("accept")) {
+    code = [impl.symbol("Directory::accept"), impl.symbol("Directory::publish")]
+    verified_by = [impl.symbol("catalog_waiter_does_not_block_roster", purpose="Queue a template delivery and then a roster behind the same lease lock on an admitted connection. Releasing it unblocks both streams.")]
+}
 impl.Bind(_discovery.operation("maintain")) { code = [impl.symbol("Directory::maintain"), impl.symbol("Directory::new")] }
 impl.Bind(_discovery.operation("follow")) {
     code = [impl.symbol("follow"), impl.symbol("join"), impl.symbol("session"), impl.symbol("hints"), impl.symbol("revoke_self")]

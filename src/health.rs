@@ -23,6 +23,7 @@ pub struct Health {
     control: Mutex<Control>,
     links: Mutex<BTreeMap<(EndpointId, bool, usize), WeakConnectionHandle>>,
     pub registry_errors: Mutex<Vec<String>>,
+    pub template_error: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]

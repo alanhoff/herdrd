@@ -1,7 +1,8 @@
 // This module runs in the page, not the TSX sandbox. Only handles cross turns.
 const sources = new Map();
 const events = [];
-const sessionKey = "herdrd.workspace";
+let storage = "herdrd";
+const sessionKey = () => storage + ".workspace";
 const limit = 1024 * 1024;
 const remember = file => {
     const id = crypto.randomUUID();
@@ -59,10 +60,10 @@ function pick() {
 // file on every commit. They are available only in dedicated workers.
 function storageWorker() {
     const open = new Map();
-    self.onmessage = async ({ data: { n, action, id, offset, bytes, digest, size } }) => {
+    self.onmessage = async ({ data: { n, action, id, offset, bytes, digest, size, storage } }) => {
         try {
             const root = await navigator.storage.getDirectory();
-            const dir = await root.getDirectoryHandle("herdrd", { create: true });
+            const dir = await root.getDirectoryHandle(storage, { create: true });
             if (action === "expire") {
                 for await (const [name, item] of dir) {
                     if (item.kind !== "file" || open.has(name) || !/^[a-f0-9]{32}$/.test(name)) continue;
@@ -132,22 +133,25 @@ function disk(options) {
     return new Promise((resolve, reject) => {
         const n = ++next;
         pending.set(n, { resolve, reject });
-        worker.postMessage({ ...options, n });
+        worker.postMessage({ ...options, n, storage });
     });
 }
 
 async function call(action, opts, bytes) {
     switch (action) {
         case "origin": return location.origin;
-        case "state": return sessionStorage.getItem(sessionKey);
-        case "store": sessionStorage.setItem(sessionKey, opts.value); return true;
+        case "operator":
+            storage = opts.id ? "herdrd." + opts.id : "herdrd";
+            return true;
+        case "state": return sessionStorage.getItem(sessionKey());
+        case "store": sessionStorage.setItem(sessionKey(), opts.value); return true;
         case "reset":
             sources.clear();
             accepting = false;
             if (worker) { worker.terminate(); worker = null; }
             for (const task of pending.values()) task.reject("Signed out");
             pending.clear();
-            sessionStorage.removeItem(sessionKey);
+            sessionStorage.removeItem(sessionKey());
             return true;
         case "drop": accepting = opts.active; return true;
         case "pick": return pick();
@@ -166,7 +170,7 @@ async function call(action, opts, bytes) {
             return disk({ ...opts, action, bytes });
         case "save": {
             await disk({ action: "close", id: opts.id });
-            const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("herdrd");
+            const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(storage);
             const file = await (await dir.getFileHandle(opts.id)).getFile();
             if (file.size !== opts.size) throw Error("Incomplete download.");
             const a = document.createElement("a");

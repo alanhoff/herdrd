@@ -1,335 +1,253 @@
-# herdrd
+# <img src="web/mark.svg" width="36" height="36" alt=""> herdrd
 
-Join a trusted group of machines once, then use ordinary `hc` commands.
-herdrd discovers peers, registers them with herdr-core and transports the
-core's byte stream without interpreting it. The optional dashboard can
-ask `hc` to run commands on a selected machine.
+**herdrd** connects [herdr-core](https://github.com/herdrdev/herdr-core) machines over encrypted links, directly or through your private relay. Join once, then run commands, follow agents and move files from `hc`, the dashboard or an MCP client.
 
-**Trust every permitted caller with the destination account.** A caller can
-execute commands, change files and control terminals as the user running
-`hc`, including that account's onward access and local herdrd commands.
-Use an unnamed server to keep the administrative account off the mesh.
-See [herdr-core security](https://github.com/herdrdev/herdr-core/blob/v0.1.23/docs/security.md).
+**Linux and macOS** · Install or update
 
-## Downloads
+```sh
+curl -fsSL https://github.com/alanhoff/herdrd/releases/latest/download/install.sh | sh
+```
 
-[Download the latest release](https://github.com/alanhoff/herdrd/releases/latest)
-for Linux (x64 or ARM64), macOS (Apple silicon) or Windows (x64). On Linux,
-choose `gnu` for glibc or `musl` for a static binary. Each archive contains
-`herdrd` or `herdrd.exe`. Peers also need [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json).
+**Windows** · 64-bit PowerShell
 
-The [build workflow](.github/workflows/release.yml) builds all six targets
-on pull requests and pushes to `main`. To release, bump `[package].version`
-in `Cargo.toml` on `main`. Once all six builds succeed, GitHub Actions tags
-that commit and publishes the archives and `SHA256SUMS`. No manual tag is needed.
+```powershell
+Invoke-RestMethod https://github.com/alanhoff/herdrd/releases/latest/download/install.ps1 | Invoke-Expression
+```
 
-## Run on Linux
+[First connection](#connect-two-machines) · [Dashboard](#use-the-dashboard) · [SSO](#use-cloudflare-access-or-another-jwt-gateway) · [MCP](#connect-an-mcp-client) · [Templates](#share-agent-templates) · [Services](#run-at-boot) · [Updates](#update-one-machine)
 
-Source builds use Rust 1.100.0 with the `wasm32-unknown-unknown` target
-(see [rust-toolchain.toml](rust-toolchain.toml)), `clang`, `llvm-ar` and
-[Native Shell 0.11.1](https://nsh.dev/docs/installation/) with its web runtime.
-Cargo packages the dashboard into the binary. Release users do not need Native Shell.
-Install [herdr-core 0.1.23](https://releases.herdr.dev/core/0.1.23/manifest.json)
-on each peer, including a named server. The Dockerfile pins both supported
-Linux archive digests. For a local install, use an empty install directory or
-an account without an existing core installation:
+![The herdrd dashboard showing an active hub and its connected machines](docs/dashboard.png)
+
+The installers verify SHA-256 checksums and install `herdrd` and `hc` for your account. Open a new login shell if your PATH changed. From v0.3.0 onward, run `herdrd update` to update both.
+
+[Inspect the shell installer](install.sh) · [Inspect the PowerShell installer](install.ps1) · [Download binaries and checksums](https://github.com/alanhoff/herdrd/releases/latest) for Linux x64 or ARM64 (glibc or musl), Apple silicon, or Windows x64.
+
+## Connect two machines
+
+Use one machine as the server. It needs a reachable HTTPS name, certificate chain and private key. Open TCP and UDP on the same port. TCP carries HTTPS and the private relay. UDP lets Iroh discover direct paths.
+
+**Choose the account carefully.** A permitted caller can run commands, control terminals and change files as the destination user, including using that account’s onward access. Use a dedicated account if needed. [Review the hc trust model](https://github.com/herdrdev/herdr-core/blob/v0.1.23/docs/security.md).
+
+1. **On the server**, create a private secret and save this configuration as `~/.config/herdrd/config.yaml`. Replace the hostname and paths. On Windows use `%APPDATA%\herdrd\config.yaml`.
+
+   ```sh
+   mkdir -p ~/.config/herdrd
+   (set -C; umask 077; openssl rand -hex 32 > ~/.config/herdrd/secret)
+   ```
+
+   ```yaml
+   server:
+     bind: "0.0.0.0:8443"
+     public_url: https://mesh.example.com:8443
+     enrollment: invite
+     secret_file: /home/me/.config/herdrd/secret
+     tls_cert: /path/to/fullchain.pem
+     tls_key: /path/to/privkey.pem
+   ```
+
+2. **Start the hub.** In another shell under the same account, issue a one-use invitation. Send the file privately to the laptop, not the server secret.
+
+   ```sh
+   herdrd server --name hub
+   ```
+
+   ```sh
+   (umask 077; herdrd invite --name laptop --expires 10m > laptop.invite)
+   ```
+
+3. **On the laptop**, run the installer, then join. Leave this process running.
+
+   ```sh
+   herdrd connect --url https://mesh.example.com:8443 --name laptop --invite-file laptop.invite
+   ```
+
+4. **From another laptop shell**, list machines and run a command on the hub.
+
+   ```sh
+   hc machine ls
+   hc exec --on hub hostname
+   ```
+
+Delete the invitation after enrollment. Next time, omit `--invite-file`. A private CA needs `ca_cert: /path/to/ca.crt` at the top level on every machine. CLI settings override YAML. Keep the daemon and core on the same account, home, state directory and `HC_SESSION`.
+
+Run **`herdrd server` without a name** to keep the server itself off the machine list. It still handles membership, the relay and shared templates. Only an active named hub can run programs or access files through the dashboard and MCP.
+
+## Use the dashboard
+
+Add this top-level block to the server configuration. Choose a unique password, keep the file private and restart a foreground server. Open **`https://mesh.example.com:8443/dashboard`**.
+
+```yaml
+dashboard:
+  auth: {username: admin, password: "replace-with-a-long-random-password"}
+```
+
+| To do this | Open |
+| --- | --- |
+| Search, invite, revoke or ping a machine | **Machines**. Open a machine for core details, routing, CPU, memory, disks, processes and updates. |
+| Start or inspect a process | **Programs**. Run an executable with arguments, select a shell explicitly, or use **Quick execution** for captured output. |
+| Work in a terminal | **Attach** to type and resize or **Observe** to watch. Detach with `Ctrl+Shift+Space` and leave the process running. |
+| Edit or move files | **Files**. Preview, edit, rename, upload, download a ZIP or copy between machines. Reselect the original file to resume an upload. |
+| Run an agent | **Templates** publishes the shared library. **Agents** launches a template on the selected machine with your task. |
+| Follow work or repeat a command | **Activity** follows events and notifications. **Workflows** saves notes, favorites and presets and lets you review a run across machines. |
+| Diagnose or update the server | **Health** shows the running version, active role, relay connections, UDP discovery and issues. |
+
+After a lost reply, use **Check outcomes** before repeating an action. A command may already have run. After reconnecting, inspect the terminal before taking control.
+
+<details>
+<summary>File transfers and storage</summary>
+
+Keep Files open while queuing a folder copy. Each file transfers separately. ZIP creation needs temporary space on the source. Downloads stage in browser storage. Inactive transfers expire after seven days and cleanup requires access to the original machine. Dropping a file into a terminal gives you a temporary path without typing it. Deleting a folder also deletes its contents.
+
+</details>
+
+Password sessions end at sign-out, after eight hours or on server restart. Usernames cannot contain `:`. Omit `dashboard` to disable it. **`dashboard: {auth: false}` gives anyone who can reach the dashboard full operator access**, including command execution.
+
+### Use Cloudflare Access or another JWT gateway
+
+Replace the entire password block. Put the dashboard behind the gateway and restrict its application policy to administrators. Keep mesh traffic on the direct server origin. Forward WebSocket upgrades and the signed assertion on every dashboard request.
+
+```yaml
+dashboard:
+  origin: https://ops.example.com
+  auth:
+    sso:
+      issuer: https://team.cloudflareaccess.com
+      audience: "application-AUD-from-Cloudflare-Access"
+```
+
+`origin` is the HTTPS address seen by the browser. It defaults to `server.public_url`. The [Cloudflare Access configuration](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) uses `Cf-Access-Jwt-Assertion` and the issuer’s `/cdn-cgi/access/certs` endpoint.
+
+For another signed gateway, set its exact issuer and audience and add `jwks_url: https://id.example.com/keys` and `header: X-Identity-JWT` under `sso`. Set `header: Authorization` for a Bearer assertion. herdrd verifies RS256 or ES256 signatures, key ID, issuer, audience, subject, expiration and any not-before time. Each subject has separate receipts and transfer state. All approved subjects have operator access. Sign in and out at the gateway. Plain identity headers and local password fallback are not accepted.
+
+## Connect an MCP client
+
+Add a separate top-level block on the server. Generate a dedicated random token. Do not reuse the mesh secret.
+
+```yaml
+mcp:
+  auth: {token: "replace-with-a-separate-random-token"}
+```
+
+Use [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) at `https://mesh.example.com:8443/mcp` with `Authorization: Bearer <token>`. Use a client that supports **2026-07-28** and per-request metadata. There is no legacy initialization handshake. If the client sends an Origin, it must match the server’s public HTTPS origin.
+
+Read the [herdrd skill](skills/herdrd/SKILL.md) on demand at `skill://herdrd/SKILL.md`. It includes arguments, examples, paging and lost-reply handling. The server advertises it through `skills/list` and `resources/list`.
+
+| Tools | Scope |
+| --- | --- |
+| `mesh`, `template`, `update` | Health, members, invitations, revocation, ping, shared templates and one-machine upgrades |
+| `machine`, `program`, `terminal` | Pinned targets, metrics, programs, agents, terminal output and input |
+| `file`, `transfer`, `workflow`, `outcome` | Inline edits, resumable copies, dashboard documents and action receipts |
+
+Start with `mesh` action `status`, then `machine` action `targets`. Pass the selected target object back unchanged. Supply a fresh 32-digit lowercase hexadecimal `operation_id` for machine mutations. Use `outcome` with that ID after an interruption, not another launch.
+
+Omit `mcp` to disable it. Dashboard cookies and SSO do not grant MCP access. **`mcp: {auth: false}` grants full operator access to anyone who can reach `/mcp`**, including command execution on authorized machines.
+
+## Share agent templates
+
+Publish native [hc templates](https://github.com/herdrdev/herdr-core/blob/v0.1.23/crates/herdr-core/src/templates.rs) in **Templates**, via MCP or from the active server’s CLI. A template is Markdown with a shell command in the frontmatter and a first message in the body.
+
+```sh
+herdrd templates put review <<'TEMPLATE'
+---
+command: claude
+description: Review local changes
+---
+Review the staged changes. Report concrete defects with file names and lines.
+TEMPLATE
+herdrd templates list
+herdrd templates get review
+```
+
+**The server wins.** Publishing replaces same-name files, even local edits, on every joined account including a named hub. `herdrd templates remove review` deletes those managed copies. Offline machines catch up on reconnect. Unrelated files stay local and are never imported. Sync does not run commands. Review a template before launching it in **Agents**.
+
+Sync writes to `herdr-core/templates` under the account’s configuration directory. Use a real directory, not a symlink, for managed templates.
+
+Use names without the `.md` suffix, up to 64 ASCII letters, digits, dots, hyphens or underscores, starting with a letter or digit. Names must be unique ignoring case. The limit is 64 KiB per template and 1 MiB for the encoded library.
+
+## Run at boot
+
+Add one role to the same configuration file. For a hub, keep the `server` settings above and add `daemon: {mode: server, name: hub}`. For the enrolled laptop:
+
+```yaml
+daemon: {mode: connect, name: laptop}
+peer:
+  url: https://mesh.example.com:8443
+```
+
+Stop the foreground process. Run these commands as the hc user from a permanent installation:
+
+```sh
+herdrd daemon setup
+herdrd daemon check
+```
+
+Setup registers and starts the service. It can wait for a configuration file but never writes one. Both setup and `herdrd doctor` install missing `hc` on the account PATH. An unrelated `hc` is not replaced. `daemon check --json` is read-only and reports `ready`, `using_previous` and `issues`.
+
+| Platform | Startup and logs |
+| --- | --- |
+| Linux | systemd user unit with lingering. Use `journalctl --user -u herdrd`. If needed, have an administrator enable lingering. |
+| macOS | System LaunchDaemon `dev.herdr.herdrd.<uid>`. Setup and removal use sudo for system operations. Filter Console by `dev.herdr.herdrd`. |
+| Windows | Automatic Windows service. Use a non-administrator account with **Log on as a service**. Approve UAC for registration and enter the account password in the Windows dialog. See Event Viewer → Application → herdrd. |
+
+The service restarts after two identical reads of changed, valid YAML. **An invalid edit leaves the previous role and permissions active.** For changes to referenced files alone, change the YAML too. `herdrd daemon remove` unregisters the service and keeps your configuration, identity, grants and sessions.
+
+## Update one machine
+
+```sh
+herdrd update
+```
+
+This checks stable releases for both binaries, skips downgrades and uses `hc update` to preserve running terminals. A managed service restarts when its executable changes. Restart foreground processes yourself. Never force a core protocol generation change.
+
+In **Health**, choose **Update server**. For one authorized peer choose **Machines → Open machine → Update machine**. The peer runs the command in a retained terminal. Read its output, then check the running version after reconnecting. For an older installation without `update`, use the installer above and restart the old process.
+
+## Manage access and connectivity
+
+```sh
+herdrd members --json
+herdrd status --json
+herdrd ping hub
+herdrd doctor --json
+```
+
+- **Invitations.** Durations use `s`, `m`, `h` or `d`. A name stays reserved while offline. To permanently revoke access, run `herdrd revoke <name-or-full-endpoint-id>` on the server. A replacement needs a new identity and invitation.
+- **Direction.** Without a policy members can call each other. [Invitation mode with groups](config.invite.yaml) allows only listed source → destination pairs. Both ends enforce connections and ping. Rules do not filter the roster, individual commands or template distribution.
+- **Shared secret.** [Shared mode](config.example.yaml) gives all members mutual access. Use matching private `secret_file` contents rather than a command-line secret.
+- **Paths.** `XDG_CONFIG_HOME` and `XDG_STATE_HOME` override the configuration and state roots. Keep `~/.local/state/herdrd` (Windows: `%LOCALAPPDATA%\herdrd`) private to one installation. Never clone the identity or manually replace a managed hc registration.
+- **Outages.** Membership expires after 30 seconds without a heartbeat. Isolated peers retain the last authenticated roster and can redial direct paths. Revocations may be stale until reconnect. Relay-only connections need a working relay.
+
+<details>
+<summary>Run a standby server</summary>
+
+List both HTTPS origins in `relays` everywhere. Give each server a distinct `public_url`, matching certificate and local identity. Use the same secret, enrollment mode, policy and optional hub name. Mount a shared server-only `server.cluster_dir` with cross-host exclusive file locks and atomic rename. Synchronize the clocks.
+
+Both relays run. Only the lock holder publishes discovery, edits grants and templates or acts as a hub. A standby loads the durable state on promotion. A storage failure or network partition that leaves the lock held does not trigger promotion.
+
+</details>
+
+<details>
+<summary>Build from source and release</summary>
+
+Use [Rust 1.100.0](rust-toolchain.toml) with `wasm32-unknown-unknown`, clang, llvm-ar and [Native Shell 0.11.1](https://nsh.dev/docs/installation/) with its web runtime. Cargo embeds the dashboard.
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo build --release --locked
-(
-  set -eu
-  target="linux-$(uname -m)"
-  manifest=$(curl -fsS https://releases.herdr.dev/core/0.1.23/manifest.json)
-  release=$(printf '%s' "$manifest" | jq -e --arg t "$target" '.targets[$t]')
-  curl -fsS "$(echo "$release" | jq -r .url)" -o target/core.tar.gz
-  echo "$(echo "$release" | jq -r .sha256)  target/core.tar.gz" | sha256sum -c -
-  tar xzf target/core.tar.gz -C target herdr-core
-  sudo install -m 755 target/herdr-core target/release/herdrd /usr/local/bin/
-  sudo ln -s herdr-core /usr/local/bin/hc
-)
 ```
 
-Keep all three binaries on the **core's** noninteractive PATH. Run the daemon
-and `hc` as the same user with the same home, state directory and `HC_SESSION`.
-Copy [config.example.yaml](config.example.yaml) to
-`$XDG_CONFIG_HOME/herdrd/config.yaml` (default `~/.config/herdrd/config.yaml`).
-Set the server's reachable HTTPS origin, certificate chain and key. Set
-`ca_cert` on all machines for a private CA; omit it for public roots. Use
-the same high-entropy secret file contents on each host in **shared mode**,
-e.g. one value generated with `openssl rand -hex 32`. This gives all machines
-full access to each other. Keep files private. CLI values override YAML.
+Keep `hc`, `herdr-core` and `herdrd` on the core’s noninteractive PATH. The [release workflow](.github/workflows/release.yml) builds six targets and exercises Chromium on Linux, Windows and macOS. A version increase on main publishes the commit, installers, archives and checksums after the gates pass.
 
-```sh
-herdrd server --bind 0.0.0.0:8443               # discovery and relay only
-herdrd server --bind 0.0.0.0:8443 --name hub    # alternative: also a peer
-herdrd connect --url https://server:8443 --name alpha
-# Repeat connect on the other machines with their own names.
-hc machine ls
-hc exec --on bravo cat /etc/hostname
-hc exec --on charlie hc ls --json
-```
-
-In 0.1.23, `hc ls` shows a combined view and has no `--on` flag. The last
-command runs it from Charlie's perspective.
-
-Use `peer.secret_file` instead of `--secret` to keep the token out of process
-listings. Only an explicit server `--name` starts a peer. Keep the private
-identity, socket and ownership records in `$XDG_STATE_HOME/herdrd`
-(default `~/.local/state/herdrd`) local to that installation. Do not clone
-them. Do not manually replace or remove a managed name while herdrd is
-dispatching work or updating the registry. Those hc operations take a name,
-not a conditional target.
-
-## Dashboard
-
-The dashboard is off by default. To enable it on a server, add this
-top-level section to `config.yaml` and replace the example credentials:
-
-```yaml
-dashboard:
-  auth: {username: "admin", password: "replace-with-a-long-random-password"}
-```
-
-Open `/dashboard` on the server's HTTPS origin, for example
-<https://localhost:3000/dashboard>. It uses `server.bind` and the server's TLS
-certificate. There is no extra port. The `connect` role does not serve it.
-
-**Machines** lets you search by name or endpoint ID, filter by status and
-inspect heartbeats. A named server (`server --name hub`) can also ping
-online peers allowed by policy. **Health** shows the server role, relay
-connections, UDP address discovery and any reported issues.
-
-Open the dashboard at the configured `server.public_url` origin. On an active
-named hub, choose **Open machine** to check the core, inspect resource use or
-open **Programs** and **Files**. Install this build of herdrd on the core's
-PATH on each machine for file and resource operations.
-
-- **Programs** runs an executable with a JSON argument list, or a shell
-  command when explicitly selected. **Quick execution** captures output
-  without a terminal. If a reply is lost, use **Check outcomes** before
-  deciding whether to run anything again.
-- **Attach** takes control. **Observe** watches without typing or resizing.
-  After a reconnect, inspect the screen before choosing **Take control**.
-  **Detach** (Ctrl+Shift+Space) leaves the program running.
-- **Files** previews, edits, uploads, downloads and copies between machines.
-  Select a file or folder to rename it. Select one or more to download a
-  ZIP, copy to another machine or permanently delete them. Deleting a folder
-  includes its contents. ZIP preparation uses temporary space on the source.
-  Keep Files open while queuing a folder copy. Each file transfers separately.
-  Reselect the original file when asked to resume an upload. Download staging
-  uses private browser storage. Inactive transfers expire after seven days;
-  cleanup needs access to the original machine. Terminal drops show a
-  temporary path without typing it.
-- **Agents** uses templates on the selected machine. **Activity** follows
-  events while the page is open. Use **Workflows** to save non-secret
-  presets and notes or review a run on multiple machines.
-
-On the active server with [invitation mode](#individual-devices-and-access-rules)
-enabled, choose **Invite machine**, enter its name and copy the one-use
-command. Run it on a machine with herdrd installed that trusts the server's
-TLS certificate. Keep the command private: the token can appear in shell
-history and process listings. To permanently revoke an endpoint, open its
-details and confirm **Revoke access**.
-
-Keep the config file private. Usernames cannot contain `:`. Signing out,
-restarting the server or reaching the eight-hour limit ends a session.
-**`dashboard: {auth: false}` grants full access to anyone who can reach the
-server**, including executing commands, reading and writing files, issuing
-invites and revoking machines as the service account. Use it only
-behind separate access controls. Omit `dashboard` to remove its routes.
-Restart foreground commands after editing.
-
-## Always-on service
-
-Install the binary in a permanent location. Use that same executable for
-setup, inspection and removal. Stop any foreground herdrd using
-the same identity, then run these as the **hc user**, not root:
-
-```sh
-herdrd daemon setup          # register, enable at boot and start
-herdrd daemon check          # service, config, active role and mesh
-herdrd daemon check --json   # one object, same exit code
-```
-
-Setup does not create, copy or edit YAML. It can succeed before a config
-exists: the service waits for one. Edit the account's `config.yaml`:
-
-| Platform | Default file | Startup and logs |
-|---|---|---|
-| Linux | `~/.config/herdrd/config.yaml` | systemd user unit with lingering. Use `journalctl --user -u herdrd`. If denied, ask the administrator to enable lingering for this user. |
-| macOS | `~/.config/herdrd/config.yaml` | System LaunchDaemon `dev.herdr.herdrd.<uid>`. Setup and removal use sudo for system operations. In Console, filter by subsystem `dev.herdr.herdrd`. |
-| Windows | `%APPDATA%\herdrd\config.yaml` | Automatic Windows service. Use a non-administrator hc account with **Log on as a service**. Approve UAC for registration and enter the hc account password in the Windows dialog. Check Event Viewer → Application → herdrd. |
-
-`XDG_CONFIG_HOME` overrides the config root on all platforms. Windows state
-defaults to `%LOCALAPPDATA%\herdrd`. Keep the same `XDG_STATE_HOME`, `HC_SESSION`
-and PATH for setup and hc. Use absolute paths to credentials and certificates.
-Boot startup requires access to account storage, including FileVault unlock.
-
-Choose one role explicitly. For a peer in shared mode:
-
-```yaml
-daemon: {mode: connect, name: alpha}
-peer:
-  url: https://server:8443
-  secret_file: /home/alan/.config/herdrd/mesh
-```
-
-For invitation enrollment use `peer.invite_file` **instead of** `peer.secret_file`.
-Remove the invitation file after enrollment. For a server, add
-`daemon: {mode: server}` to [config.example.yaml](config.example.yaml).
-Only `daemon: {mode: server, name: hub}` also runs a peer. Foreground commands
-still select their own roles and names.
-
-The service samples the default path every second. Two identical reads of
-changed, valid YAML trigger a graceful restart. This can interrupt calls.
-An invalid edit, including deleting `daemon`, leaves the previous role and
-access rules live. Correct the error or use `daemon remove` to stop access.
-Restoring the active bytes does not restart the service. A missing credential
-can be restored without saving the YAML again. To apply a change to a
-referenced file alone, also change the YAML contents. After a crash or reboot
-only the on-disk configuration is available.
-
-Check exits zero only for a boot-enabled, running service using the current
-valid config with a healthy mesh. In JSON, use `ready`, `using_previous` and
-`issues`. To stop and unregister only this account's service, run
-`herdrd daemon remove`. Setup and removal are repeatable. Removal keeps the binary, config,
-identity, grants, enrollment, hc sessions, registrations and Linux lingering.
-
-## Individual devices and access rules
-
-For **invitation mode**, see [config.invite.yaml](config.invite.yaml). Set
-`server.enrollment: invite` and keep the server secret **only on servers**.
-Peers need just `peer.url`, `relays` and the CA setting. For one server omit
-`cluster_dir` and `relays` everywhere. Start the server as above. In a second
-shell under the same account:
-
-```sh
-umask 077
-herdrd invite --name alpha --expires 10m > alpha.invite
-# Transfer the file privately to alpha. On alpha:
-herdrd connect --name alpha --invite-file alpha.invite
-# On the active server:
-herdrd members --json
-herdrd revoke charlie     # enrolled name or full EndpointId
-```
-
-Each invitation works once. Durations take `s`, `m`, `h` or `d`. Prefer
-`--invite-file` over `--invite` to keep the code out of process listings.
-After enrollment remove the file; restart with `herdrd connect --name alpha`.
-The credential is bound to the installation key, name and set of trusted
-origins. Keep them stable. The server reserves names while devices are
-offline. Revoking a device permanently denies that ID; a replacement
-needs a new key and invitation.
-
-Without `server.policy` all members can call each other. Enabling a policy
-requires name-bound invitations, including for codes already issued.
-Only listed `from` → `to` rules allow calls. Use
-machine names or quoted `"@group"` selectors. The example allows alpha → bravo
-but not bravo → alpha. Both ends enforce the direction, including on direct
-connections and ping. Rules restrict tunnels, not commands or roster visibility.
-
-## Connectivity and diagnostics
-
-Serve HTTPS and the relay on TCP and Iroh address discovery (QAD) on UDP at
-the same port. QAD can learn the public address behind NAT. If a direct
-path fails, Iroh can use the private relay.
-
-```sh
-herdrd status             # control, heartbeat, relay, QAD, live paths and RTT
-herdrd status --json
-herdrd ping bravo         # authenticated echo, no hc command
-herdrd doctor --json      # nonzero if degraded, including registry collisions
-```
-
-For failover, list both HTTPS origins in `relays` on all hosts. Give each
-server its own `public_url`, matching TLS certificate and local identity.
-Use the same secret, enrollment mode, policy and optional hub name. Mount
-one server-only directory at `server.cluster_dir` with cross-host exclusive
-file locks and atomic rename. Keep clocks synchronized. Both relays run;
-only the lock holder publishes discovery, handles grants or acts as a hub.
-On process failure the standby loads the ledger and accepts fresh joins.
-Storage failure or a network partition with the lock still held does not
-trigger promotion.
-
-A lost heartbeat expires after 30 seconds. During a control outage a running
-peer retains its last authenticated roster in memory. Direct connections can
-redial; relay-only connections need a working relay. An explicit revocation
-ends active tunnels, but isolated peers can have stale permissions until they
-reconnect. Fresh membership replaces access immediately. A broken command is
-never replayed and may already have run on the destination.
-
-## Dashboard E2E
-
-For `requirement.browser_e2e`, build the locked release, then use Node,
-Python 3, OpenSSL and the pinned hc. On Linux install `libnss3-tools` for the
-disposable trust store and `libfaketime` for the session-expiry cases.
-
-```sh
-npm --prefix e2e ci
-e2e/node_modules/.bin/playwright install --no-shell chromium
-npm --prefix e2e test                         # smoke cases only
-npm --prefix e2e test -- --grep 'peer PTY'   # select by title
-npm --prefix e2e test -- programs.spec.ts:38 # select by file and line
-```
-
-Use `--list` with a selector to check the matches without starting the lab.
-Run only the affected cases on the current host. Set `HERDRD_TEST_CLOCK`
-to the absolute path of `libfaketime.so.1` for Linux clock-expiry cases.
-For the network and standby drills only, build a Docker image and set
-`HERDRD_MESH_IMAGE` to its tag. The harness uses isolated homes, one Chromium
-worker and files up to 100 MB (100,000,000 bytes). It removes its lab on exit. Set
-`HERDRD_CAPTURES=1` to keep design captures under `target/design/`.
-Tests use loopback ports 37440 and 37441, not the preview.
-
-Only CI/CD runs the OS matrix. It builds the web package once, embeds it
-in all six binaries, then tests the Linux x64 GNU, macOS and Windows archives.
-Each OS runs five separate labs with one Chromium worker per lab. B08–B11
-use two shards and B12 uses three. Without the Linux test clock, another tab
-signs out mid-copy to exercise session cancellation. Run on a clean worker with the
-matching hc and herdrd binaries in `target/release/`. Windows hc refreshes
-the account PATH, so a previously installed herdrd can take precedence.
-
-## Local proof environment
-
-The Compose files and proof drivers below are local development tools,
-not included in the public repository or release archives.
-
-Use Docker Compose with Linux containers, interface naming, iptables and kernel
-netem support, Python 3.11+, OpenSSL 3 and AEL 0.3. Run from the repository root:
-
-```sh
-cargo test --release --locked
-python3 proof.py --prepare     # create .mesh once, with a two-day test CA
-python3 -u proof.py
-python3 -Bu features.py
-```
-
-AEL indexes Git-visible files. For the local proof labs, use a separate Git
-index with intent-to-add entries. This keeps the four files ignored and
-leaves the checkout's staging area alone.
+The Docker Compose proof labs are local development tools, not release files. If you have the four local files, give AEL 0.3 a separate Git index so it can resolve the proof references without staging them for commit:
 
 ```sh
 (
   export GIT_INDEX_FILE="$PWD/target/ael-local.index" AEL_NO_DAEMON=1
+  git read-tree HEAD
   git add --intent-to-add --force -- proof.py features.py compose.yaml compose.features.yaml
-  ael pin && ael check
+  ael check
 )
 ```
 
-The first lab uses exactly four services. The second uses two servers and
-two NAT gateways on `10.218.0.0/24`, `10.218.1.0/24` and `10.218.2.0/24`.
-Each driver removes its own Compose project and volumes, leaving `.mesh/`
-for manual use. Network changes use NET_ADMIN inside peer and router containers
-only. Daemons and cores run as `member`. To run the four services yourself:
+[System](.ael/system.k) · [Dashboard](.ael/web.k) · [Operators](.ael/operators.k)
 
-```sh
-docker compose up -d --build
-docker compose exec -T alpha hc machine ls --json
-docker compose exec -T alpha hc exec --on bravo cat /etc/hostname
-HUB=hub docker compose up -d --build
-docker compose exec -T server hc machine ls --json
-docker compose down
-```
-
-[Architecture](.ael/system.k)
+</details>

@@ -4,6 +4,20 @@
 # Optional: /dashboard on the server's HTTPS port. Replace the credentials.
 # dashboard:
 #   auth: {username: "admin", password: "replace-with-a-long-random-password"}
+# Or replace the entire dashboard block with signed gateway authentication:
+# dashboard:
+#   origin: https://ops.example.com
+#   auth:
+#     sso:
+#       issuer: https://team.cloudflareaccess.com
+#       audience: replace-with-the-application-aud
+#       # Other gateways: specify an HTTPS jwks_url and assertion header.
+#       # jwks_url: https://id.example.com/keys
+#       # header: X-Identity-JWT
+# Optional: independent MCP endpoint at /mcp. Use a separate high-entropy token.
+# mcp:
+#   auth: {token: "replace-with-a-dedicated-token"}
+# An explicit auth: false grants anyone with access full control of that endpoint.
 server:
   bind: "0.0.0.0:8443"
   public_url: "https://server:8443"

@@ -112,14 +112,24 @@ function SignIn(props: { onSuccess: () => void }) {
 }
 
 function App() {
+  const denied = signal(false);
+  let operator: string | undefined;
   const dashboard = resource(async ({ signal }) => {
     const response = await fetch("/dashboard/api/state", { signal, redirect: "error" });
-    if (response.status === 401) {
+    if (response.status === 401 || response.status === 403) {
+      denied.set(response.headers.get("x-herdrd-login") !== "password");
       await page("reset").catch(() => {});
       return null;
     }
     if (!response.ok) throw new Error("Dashboard unavailable");
-    return { ...await response.json(), checked: Date.now() } as Snapshot;
+    const data = { ...await response.json(), checked: Date.now() } as Snapshot;
+    if (operator !== data.sso) {
+      await page("reset").catch(() => {});
+      await page("operator", {id: data.sso});
+      operator = data.sso;
+    }
+    denied.set(false);
+    return data;
   });
 
   const refresh = () => {
@@ -141,19 +151,24 @@ function App() {
                 <Text class="text-foreground">Try again</Text>
               </Button>
             </View>
+          ) : denied() ? (
+            <View class="items-center gap-3">
+              <Text role="alert" class="text-foreground">Access denied. Sign in at your gateway, then retry.</Text>
+              <Button onPress={refresh} class={secondary}><Text class="text-foreground">Retry access</Text></Button>
+            </View>
           ) : dashboard() === null ? (
             <SignIn onSuccess={refresh} />
           ) : <Text role="status" class="text-muted-foreground">Loading dashboard…</Text>}
         </Scroll>
       }>
         {(data) => (
-          <Dashboard
-            data={data()}
+          <Each of={[data()]} key={d => d.sso || "local"}>{snapshot => <Dashboard
+            data={snapshot()}
             refresh={refresh}
             loading={dashboard.loading()}
             stale={!!dashboard.error()}
-            signOut={() => { void page("reset").catch(() => {}); dashboard.mutate(null); }}
-          />
+            signOut={() => { void page("reset").catch(() => {}); denied.set(!!snapshot().sso); dashboard.mutate(null); }}
+          />}</Each>
         )}
       </If>
     </View>

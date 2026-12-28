@@ -7,24 +7,29 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use data_encoding::HEXLOWER;
 use http::{HeaderMap, Method, StatusCode, header};
-use http_body_util::Full;
-use iroh_relay::server::http_server::{BytesBody, Handlers};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming;
+use iroh_relay::server::http_server::{BytesBody, HyperResult};
 use serde_json::{Value, json};
 use static_files::Resource;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 mod core;
 mod local;
+mod mcp;
+mod sso;
 mod stream;
 mod terminal;
 mod transfer;
 
 pub use local::local_file;
-pub use stream::Workspace;
+use stream::Workspace;
 
 use crate::{
     admin::{self, Live, Operator, Request},
-    config::{Dashboard, Enrollment},
+    config::{Dashboard, DashboardAuth, Enrollment, Mcp},
+    registry::Bindings,
+    templates, update,
 };
 
 const SESSION: &str = "/dashboard/api/session";
@@ -32,17 +37,13 @@ const STATE: &str = "/dashboard/api/state";
 const INVITE: &str = "/dashboard/api/invite";
 const REVOKE: &str = "/dashboard/api/revoke";
 const PING: &str = "/dashboard/api/ping";
+const TEMPLATES: &str = "/dashboard/api/templates";
+const UPDATE: &str = "/dashboard/api/update";
 const COOKIE: &str = "__Secure-herdrd";
 const LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 
-// Iroh registers exact, static paths, including the content-hashed NSH filenames.
-static ASSETS: LazyLock<Vec<(String, Resource)>> = LazyLock::new(|| {
-    let files = include!(concat!(env!("OUT_DIR"), "/dashboard.rs"));
-    files
-        .into_iter()
-        .map(|(name, file)| (format!("/dashboard/{name}"), file))
-        .collect()
-});
+static ASSETS: LazyLock<HashMap<&str, Resource>> =
+    LazyLock::new(|| include!(concat!(env!("OUT_DIR"), "/dashboard.rs")));
 
 #[derive(Default)]
 struct Sessions {
@@ -50,7 +51,7 @@ struct Sessions {
     failures: Vec<Instant>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Session {
     expires: Option<(Instant, SystemTime)>,
     logout: CancellationToken,
@@ -79,22 +80,6 @@ impl Session {
         } else {
             self.logout.cancelled().await;
         }
-    }
-}
-
-fn access(sessions: &Option<Arc<Mutex<Sessions>>>, headers: &HeaderMap) -> Option<Session> {
-    match sessions {
-        None => Some(Session {
-            expires: None,
-            logout: CancellationToken::new(),
-        }),
-        Some(store) => store
-            .lock()
-            .unwrap()
-            .tokens
-            .get(&session_id(headers)?)
-            .filter(|s| s.valid())
-            .cloned(),
     }
 }
 
@@ -160,161 +145,331 @@ async fn operate(operator: &Operator, path: &str, headers: &HeaderMap) -> Result
     Ok(operator.dispatch(request).await?.result)
 }
 
-pub fn register(
-    routes: &mut Handlers,
-    dashboard: Dashboard,
-    live: Arc<Mutex<Live>>,
-    origin: &str,
-    enrollment: Enrollment,
-    workspace: Option<Arc<Workspace>>,
-) {
-    for (path, file) in ASSETS.iter() {
-        let paths: &[&'static str] = if path == "/dashboard/index.html" {
-            &["/dashboard", "/dashboard/"]
-        } else {
-            &[path]
+type Response = HyperResult<http::Response<BytesBody>>;
+
+fn empty(status: StatusCode) -> Response {
+    Ok(http::Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body::<BytesBody>(Box::new(Full::default()))?)
+}
+
+fn json_response(status: StatusCode, data: Value) -> Response {
+    Ok(http::Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body::<BytesBody>(Box::new(Full::new(serde_json::to_vec(&data)?.into())))?)
+}
+
+fn only_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(value)
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    only_header(headers, "content-type").is_some_and(|s| {
+        s.split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .eq_ignore_ascii_case("application/json")
+    })
+}
+
+async fn body(body: Incoming) -> Result<hyper::body::Bytes, StatusCode> {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        Limited::new(body, 1024 * 1024).collect(),
+    )
+    .await
+    .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    .map(|b| b.to_bytes())
+    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
+}
+
+enum Gate {
+    Open,
+    Password {
+        verifier: blake3::Hash,
+        owner: blake3::Hash,
+        sessions: Mutex<Sessions>,
+    },
+    Sso(sso::Gateway),
+}
+
+impl Sessions {
+    fn login(&mut self, expected: blake3::Hash, headers: &HeaderMap) -> Response {
+        let Some(credentials) =
+            only_header(headers, "authorization").and_then(|v| v.strip_prefix("Basic "))
+        else {
+            return empty(StatusCode::UNAUTHORIZED);
         };
-        for &path in paths {
-            for method in [Method::GET, Method::HEAD] {
-                routes.insert(
-                    (method, path),
-                    Box::new(move |_, response| {
-                        Ok(response
-                            .header(header::CONTENT_TYPE, file.mime_type)
-                            .header(
-                                header::CONTENT_SECURITY_POLICY,
-                                "frame-ancestors 'none'; base-uri 'none'",
-                            )
-                            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-                            .body::<BytesBody>(Box::new(Full::new(file.data.into())))?)
-                    }),
-                );
+        let now = Instant::now();
+        self.failures
+            .retain(|t| now.duration_since(*t) < Duration::from_secs(30));
+        if self.failures.len() >= 5 {
+            let mut response = empty(StatusCode::TOO_MANY_REQUESTS)?;
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, 30.into());
+            return Ok(response);
+        }
+        if blake3::hash(credentials.as_bytes()) != expected {
+            self.failures.push(now);
+            return empty(StatusCode::UNAUTHORIZED);
+        }
+        self.failures.clear();
+        self.tokens.retain(|_, session| session.valid());
+        let token = HEXLOWER.encode(&rand::random::<[u8; 32]>());
+        self.tokens.insert(
+            blake3::hash(token.as_bytes()),
+            Session {
+                expires: Some((now + LIFETIME, SystemTime::now() + LIFETIME)),
+                logout: CancellationToken::new(),
+            },
+        );
+        let mut response = empty(StatusCode::NO_CONTENT)?;
+        response.headers_mut().insert(
+            header::SET_COOKIE,
+            cookie(&token, LIFETIME.as_secs()).parse()?,
+        );
+        Ok(response)
+    }
+
+    fn logout(&mut self, headers: &HeaderMap) -> Response {
+        if let Some(id) = session_id(headers)
+            && let Some(session) = self.tokens.remove(&id)
+        {
+            session.logout.cancel();
+        }
+        let mut response = empty(StatusCode::NO_CONTENT)?;
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, cookie("", 0).parse()?);
+        Ok(response)
+    }
+}
+
+pub struct Site {
+    gate: Option<Gate>,
+    mcp: Option<Mcp>,
+    origin: String,
+    browser_origin: String,
+    enrollment: Enrollment,
+    live: Arc<Mutex<Live>>,
+    bindings: Option<Bindings>,
+    workspaces: Mutex<HashMap<Option<blake3::Hash>, (Instant, Arc<Workspace>)>>,
+    tasks: TaskTracker,
+    stop: CancellationToken,
+}
+
+impl Site {
+    pub fn new(
+        dashboard: Option<Dashboard>,
+        mcp: Option<Mcp>,
+        origin: &str,
+        enrollment: Enrollment,
+        client: reqwest::Client,
+        live: Arc<Mutex<Live>>,
+        bindings: Option<Bindings>,
+        tasks: TaskTracker,
+        stop: CancellationToken,
+    ) -> Result<Arc<Self>> {
+        let mut browser_origin = origin.trim_end_matches('/').to_owned();
+        let gate = if let Some(dashboard) = dashboard {
+            if let Some(origin) = dashboard.origin {
+                browser_origin = origin;
+            }
+            log::info!("dashboard: {browser_origin}/dashboard");
+            Some(match dashboard.auth {
+                DashboardAuth::Open => Gate::Open,
+                DashboardAuth::Password { verifier, operator } => Gate::Password {
+                    verifier,
+                    owner: operator,
+                    sessions: Mutex::default(),
+                },
+                DashboardAuth::Sso(settings) => Gate::Sso(sso::Gateway::new(settings, client)?),
+            })
+        } else {
+            None
+        };
+        if mcp.is_some() {
+            log::info!("MCP: {origin}mcp");
+        }
+        Ok(Arc::new(Self {
+            gate,
+            mcp,
+            origin: origin.into(),
+            browser_origin,
+            enrollment,
+            live,
+            bindings,
+            workspaces: Mutex::default(),
+            tasks,
+            stop,
+        }))
+    }
+
+    fn workspace(&self, owner: Option<blake3::Hash>) -> Result<Arc<Workspace>> {
+        let bindings = self.bindings.clone().context("Requires a named hub")?;
+        let mut workspaces = self.workspaces.lock().unwrap();
+        workspaces.retain(|_, (last, w)| last.elapsed() < LIFETIME || Arc::strong_count(w) > 1);
+        if let Some((last, workspace)) = workspaces.get_mut(&owner) {
+            *last = Instant::now();
+            return Ok(workspace.clone());
+        }
+        let workspace = Workspace::new(
+            bindings,
+            self.live.clone(),
+            owner,
+            self.stop.clone(),
+            self.tasks.clone(),
+        )?;
+        workspaces.insert(owner, (Instant::now(), workspace.clone()));
+        Ok(workspace)
+    }
+
+    async fn write(&self, operator: &Operator, path: &str, bytes: &[u8]) -> Result<Value> {
+        if path == TEMPLATES {
+            let cmd: templates::Command =
+                serde_json::from_slice(bytes).context("invalid template request")?;
+            return Ok(operator.dispatch(Request::Templates(cmd)).await?.result);
+        }
+        ensure!(
+            serde_json::from_slice::<Value>(bytes)? == json!({}),
+            "expected an empty object"
+        );
+        update::update().await
+    }
+
+    pub async fn handle(self: Arc<Self>, req: http::Request<Incoming>) -> Response {
+        let (parts, body_stream) = req.into_parts();
+        let headers = &parts.headers;
+        let path = parts.uri.path();
+        if path == "/mcp" {
+            return mcp::handle(&self, parts, body_stream).await;
+        }
+        let Some(gate) = &self.gate else {
+            return empty(StatusCode::NOT_FOUND);
+        };
+        let mut owner = None;
+        let mut session = Session::default();
+        if let Gate::Sso(gateway) = gate {
+            let Ok((verified, access)) = gateway.verify(headers).await else {
+                return empty(StatusCode::FORBIDDEN);
+            };
+            owner = Some(verified);
+            session = access;
+        }
+        if matches!(parts.method, Method::GET | Method::HEAD) {
+            let file = match path {
+                "/dashboard" | "/dashboard/" => "index.html",
+                _ => path.strip_prefix("/dashboard/").unwrap_or(""),
+            };
+            if let Some(file) = ASSETS.get(file) {
+                return Ok(http::Response::builder()
+                    .header(header::CONTENT_TYPE, file.mime_type)
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .header(
+                        header::CONTENT_SECURITY_POLICY,
+                        "frame-ancestors 'none'; base-uri 'none'",
+                    )
+                    .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                    .body::<BytesBody>(Box::new(Full::new(file.data.into())))?);
             }
         }
-    }
-
-    let sessions = dashboard
-        .auth
-        .map(|_| Arc::new(Mutex::new(Sessions::default())));
-    if let Some(workspace) = workspace {
-        stream::register(routes, origin, workspace, sessions.clone());
-    }
-    for (method, path) in [
-        (Method::GET, STATE),
-        (Method::POST, INVITE),
-        (Method::POST, REVOKE),
-        (Method::POST, PING),
-    ] {
-        let live = live.clone();
-        let sessions = sessions.clone();
-        let origin = origin.to_owned();
-        let previous = routes.insert(
-            (method, path),
-            Box::new(move |req, response| {
-                let response = response.header(header::CACHE_CONTROL, "no-store");
-                if access(&sessions, req.headers()).is_none() {
-                    return Ok(response
-                        .status(StatusCode::UNAUTHORIZED)
-                        .body::<BytesBody>(Box::new(Full::default()))?);
-                }
-                let Some(operator) = live.lock().unwrap().operator.clone() else {
-                    return Ok(response
-                        .status(StatusCode::SERVICE_UNAVAILABLE)
-                        .body::<BytesBody>(Box::new(Full::default()))?);
+        if parts.uri.query().is_some() {
+            return empty(StatusCode::FORBIDDEN);
+        }
+        if let Gate::Password {
+            verifier,
+            owner: id,
+            sessions,
+        } = gate
+        {
+            let mut store = sessions.lock().unwrap();
+            if path == SESSION {
+                return match parts.method {
+                    Method::POST => store.login(*verifier, headers),
+                    Method::DELETE => store.logout(headers),
+                    _ => empty(StatusCode::METHOD_NOT_ALLOWED),
                 };
-                // Iroh handlers are synchronous. Don't hold a runtime worker or lock across dispatch.
-                let result = tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current().block_on(operate(
-                        &operator,
-                        path,
-                        req.headers(),
-                    ))
-                });
-                let (status, body) = match result {
-                    Ok(mut data) => {
-                        if path == STATE {
-                            data["authenticated"] = json!(sessions.is_some());
-                            data["origin"] = json!(origin);
-                            data["enrollment"] = json!(if enrollment == Enrollment::Invite {
-                                "invite"
-                            } else {
-                                "shared"
-                            });
-                        }
-                        (StatusCode::OK, data)
-                    }
-                    Err(error) => (StatusCode::BAD_REQUEST, json!({"error": error.to_string()})),
-                };
-                Ok(response
-                    .status(status)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body::<BytesBody>(Box::new(Full::new(serde_json::to_vec(&body)?.into())))?)
-            }),
-        );
-        assert!(previous.is_none(), "dashboard route already registered");
-    }
-
-    let Some((expected, sessions)) = dashboard.auth.zip(sessions) else {
-        return;
-    };
-    let login = sessions.clone();
-    routes.insert(
-        (Method::POST, SESSION),
-        Box::new(move |req, response| {
-            let response = response.header(header::CACHE_CONTROL, "no-store");
-            // A cross-origin form cannot supply Authorization or consume the attempt budget.
-            let Some(credentials) = req
-                .headers()
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.as_bytes().strip_prefix(b"Basic "))
-            else {
-                return Ok(response
-                    .status(StatusCode::UNAUTHORIZED)
-                    .body::<BytesBody>(Box::new(Full::default()))?);
-            };
-            let mut sessions = login.lock().unwrap();
-            let now = Instant::now();
-            sessions
-                .failures
-                .retain(|t| now.duration_since(*t) < Duration::from_secs(30));
-            let response = if sessions.failures.len() >= 5 {
-                response
-                    .status(StatusCode::TOO_MANY_REQUESTS)
-                    .header(header::RETRY_AFTER, 30)
-            } else if blake3::hash(credentials) == expected.verifier {
-                sessions.failures.clear();
-                sessions.tokens.retain(|_, session| session.valid());
-                let token = HEXLOWER.encode(&rand::random::<[u8; 32]>());
-                sessions.tokens.insert(
-                    blake3::hash(token.as_bytes()),
-                    Session {
-                        expires: Some((now + LIFETIME, SystemTime::now() + LIFETIME)),
-                        logout: CancellationToken::new(),
-                    },
-                );
-                response
-                    .status(StatusCode::NO_CONTENT)
-                    .header(header::SET_COOKIE, cookie(&token, LIFETIME.as_secs()))
-            } else {
-                sessions.failures.push(now);
-                response.status(StatusCode::UNAUTHORIZED)
-            };
-            Ok(response.body::<BytesBody>(Box::new(Full::default()))?)
-        }),
-    );
-    routes.insert(
-        (Method::DELETE, SESSION),
-        Box::new(move |req, response| {
-            if let Some(id) = session_id(req.headers())
-                && let Some(session) = sessions.lock().unwrap().tokens.remove(&id)
-            {
-                session.logout.cancel();
             }
-            Ok(response
-                .status(StatusCode::NO_CONTENT)
-                .header(header::CACHE_CONTROL, "no-store")
-                .header(header::SET_COOKIE, cookie("", 0))
-                .body::<BytesBody>(Box::new(Full::default()))?)
-        }),
-    );
+            let Some(valid) = session_id(headers)
+                .and_then(|id| store.tokens.get(&id))
+                .filter(|s| s.valid())
+            else {
+                let mut response = empty(StatusCode::UNAUTHORIZED)?;
+                response
+                    .headers_mut()
+                    .insert("x-herdrd-login", "password".parse()?);
+                return Ok(response);
+            };
+            owner = Some(*id);
+            session = valid.clone();
+        }
+        let same_origin = only_header(headers, "origin") == Some(&self.browser_origin);
+        if parts.method == Method::GET && path == "/dashboard/api/stream" {
+            if !same_origin {
+                return empty(StatusCode::FORBIDDEN);
+            }
+            if self.bindings.is_none() {
+                return empty(StatusCode::NOT_FOUND);
+            }
+            return stream::upgrade(
+                http::Request::from_parts(parts, body_stream),
+                self.workspace(owner)?,
+                session,
+            );
+        }
+        let Some(operator) = self.live.lock().unwrap().operator.clone() else {
+            return empty(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        let result = match (&parts.method, path) {
+            (&Method::GET, STATE) => operate(&operator, path, headers).await,
+            (&Method::POST, INVITE | REVOKE | PING) => {
+                if !same_origin
+                    && (headers.contains_key(header::ORIGIN) || matches!(gate, Gate::Sso(_)))
+                {
+                    return empty(StatusCode::FORBIDDEN);
+                }
+                operate(&operator, path, headers).await
+            }
+            (&Method::POST, TEMPLATES | UPDATE) => {
+                if !same_origin || !is_json(headers) {
+                    return empty(StatusCode::FORBIDDEN);
+                }
+                let bytes = match body(body_stream).await {
+                    Ok(bytes) => bytes,
+                    Err(status) => return empty(status),
+                };
+                if !session.valid() {
+                    return empty(StatusCode::FORBIDDEN);
+                }
+                self.write(&operator, path, &bytes).await
+            }
+            _ => return empty(StatusCode::NOT_FOUND),
+        };
+        match result {
+            Ok(mut data) => {
+                if path == STATE {
+                    data["authenticated"] = json!(matches!(gate, Gate::Password { .. }));
+                    if matches!(gate, Gate::Sso(_)) {
+                        data["sso"] = json!(owner.unwrap().to_hex().as_str());
+                    }
+                    data["origin"] = json!(self.origin);
+                    data["browser_origin"] = json!(self.browser_origin);
+                    data["enrollment"] = json!(if self.enrollment == Enrollment::Invite {
+                        "invite"
+                    } else {
+                        "shared"
+                    });
+                }
+                json_response(StatusCode::OK, data)
+            }
+            Err(e) => json_response(StatusCode::BAD_REQUEST, json!({"error": e.to_string()})),
+        }
+    }
 }

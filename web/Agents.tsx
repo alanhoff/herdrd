@@ -43,7 +43,7 @@ export function AgentLaunch(props:{
       <Action label="Refresh templates" kind="quiet" icon="refresh" busy={templates.loading()} disabled={!online()} run={()=>templates.refetch()} />
     </View>
     <Notice error={templates.error()?message(templates.error()):""} text={templates() && !templates()!.templates.length?
-      "No templates on "+props.line.name+". Install an hc template on this machine to start an agent.":""} />
+      "No templates on "+props.line.name+". Publish one in Templates, then refresh this list.":""} />
     {open() && <Modal title={"Start agent on "+props.line.name} close={()=>{open.set(false);props.cancel?.();}}>
       <View class="gap-2">
         <Text class="text-sm font-medium text-foreground">Agent template</Text>

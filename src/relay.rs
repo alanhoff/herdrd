@@ -4,6 +4,11 @@ use anyhow::{Context, Result, bail, ensure};
 use data_encoding::HEXLOWER;
 use http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION};
 use http_body_util::Full;
+use hyper::{
+    body::Incoming,
+    service::{Service, service_fn},
+};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, RelayProtocolVersion, RelayUrl,
     SecretKey,
@@ -14,11 +19,13 @@ use iroh_relay::{
     RelayQuicConfig,
     server::{
         Access, AccessControl, ClientRequest, QuicConfig, RelayUrls, Server, ServerConfig,
-        http_server::{BytesBody, Handlers, RelayService, TlsConfig},
+        http_server::{BytesBody, Handlers, HyperResult, RelayService, RelayServiceWithNotify},
+        streams::MaybeTlsStream,
     },
 };
 use rustls::pki_types::CertificateDer;
-use tokio::{net::TcpListener, task::JoinSet};
+use tokio::{net::TcpListener, sync::Notify, task::JoinSet, time::timeout};
+use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -97,7 +104,8 @@ fn redeem(authority: &Authority, headers: &HeaderMap) -> Result<()> {
     })
 }
 
-fn handlers(endpoint: Endpoint, gate: Arc<Gate>, mut handlers: Handlers) -> Handlers {
+fn handlers(endpoint: Endpoint, gate: Arc<Gate>) -> Handlers {
+    let mut handlers = Handlers::default();
     handlers.insert(
         (Method::GET, "/ping"),
         Box::new(|_, response| Ok(response.body::<BytesBody>(Box::new(Full::default()))?)),
@@ -149,10 +157,12 @@ fn handlers(endpoint: Endpoint, gate: Arc<Gate>, mut handlers: Handlers) -> Hand
     handlers
 }
 
+type Reply = futures_util::future::BoxFuture<'static, HyperResult<http::Response<BytesBody>>>;
+
 pub async fn serve(
     bind: SocketAddr,
     tls: rustls::ServerConfig,
-    routes: Handlers,
+    web: impl Fn(http::Request<Incoming>) -> Reply + Clone + Sync + Send + 'static,
     mesh: Arc<Mesh>,
     authority: Arc<Authority>,
     endpoint: Endpoint,
@@ -164,13 +174,13 @@ pub async fn serve(
     let mut config = ServerConfig::default();
     config.quic = Some(quic);
     let mut qad = Server::spawn(config).await?;
-    let tls = TlsConfig::new(Arc::new(tls));
+    let tls = TlsAcceptor::from(Arc::new(tls));
     let mut books = authority.subscribe();
     let gate = Arc::new(Gate { mesh, authority });
     let service = RelayService::builder()
         .relay_urls(RelayUrls::new([gate.mesh.primary().clone()])?)
         .min_protocol_version(RelayProtocolVersion::V3)
-        .handlers(handlers(endpoint, gate.clone(), routes))
+        .handlers(handlers(endpoint, gate.clone()))
         .access(gate)
         .build()?;
 
@@ -193,9 +203,28 @@ pub async fn serve(
             }
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
-                clients.spawn(service.clone().handle_connection(
-                    stream, Some(tls.clone()), Duration::from_secs(10)
-                ));
+                let tls = tls.clone();
+                let web = web.clone();
+                let limit = Duration::from_secs(10);
+                let relay = RelayServiceWithNotify::with_timeout(service.clone(), Arc::new(Notify::new()), limit);
+                clients.spawn(async move {
+                    let Ok(Ok(stream)) = timeout(limit, tls.accept(stream)).await else { return };
+                    // Iroh downcasts the upgraded stream to this exact type.
+                    let io = TokioIo::new(MaybeTlsStream::Tls(stream));
+                    let http = service_fn(move |req: http::Request<Incoming>| {
+                        let path = req.uri().path();
+                        let reply = if matches!(path, "/mcp" | "/dashboard") || path.starts_with("/dashboard/") {
+                            web(req)
+                        } else {
+                            Box::pin(relay.call(req))
+                        };
+                        async move { reply.await.map_err(std::io::Error::other) }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(limit)
+                        .serve_connection(io, http).with_upgrades().await;
+                });
             }
         }
     }
@@ -238,7 +267,7 @@ pub async fn endpoint(
         .await?)
 }
 
-fn client(endpoint: &Endpoint) -> Result<reqwest::Client> {
+pub(crate) fn client(endpoint: &Endpoint) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(endpoint.tls_config().clone())
         .redirect(reqwest::redirect::Policy::none())

@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use crate::{
     config::{self, Enrollment, digest, valid_bearer},
     roster::{Policy, valid_name},
+    templates,
 };
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -125,6 +126,7 @@ pub struct Authority {
     pub mode: Enrollment,
     pub policy: Option<Policy>,
     pub hub: Option<String>,
+    pub templates: templates::Feed,
     directory: PathBuf,
     lock: File,
     active: AtomicBool,
@@ -152,6 +154,7 @@ impl Authority {
             mode,
             policy,
             hub,
+            templates: watch::channel(None).0,
             directory,
             lock,
             active: AtomicBool::new(false),
@@ -202,7 +205,21 @@ impl Authority {
                 self.book.send_replace(Arc::new(book));
             }
         }
+        if leader {
+            match templates::load(&self.directory) {
+                Ok(catalog) => {
+                    self.templates.send_replace(Some(Arc::new(catalog)));
+                }
+                Err(e) => log::error!("template catalog unavailable: {e}"),
+            }
+        }
         Ok(leader)
+    }
+
+    pub fn manage_templates(&self, command: templates::Command) -> Result<serde_json::Value> {
+        ensure!(self.active(), "not the active server");
+        let _writer = self.writer.lock().unwrap();
+        templates::manage(&self.directory, &self.templates, command)
     }
 
     // Blocking pool only. Commit the replacement before publishing it to relay and discovery.

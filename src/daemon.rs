@@ -83,6 +83,10 @@ fn environment() -> Result<Vec<(String, String)>> {
     if let Some(path) = env::var_os("PATH") {
         paths.extend(env::split_paths(&path).filter(|p| p.is_absolute()));
     }
+    let bin = crate::update::bin_dir()?;
+    if !paths.contains(&bin) {
+        paths.push(bin);
+    }
     let path = env::join_paths(paths)?
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid PATH"))?;
@@ -99,6 +103,8 @@ pub fn command(command: Command) -> Result<ExitCode> {
     match command {
         Command::Check { json } => return Ok(check(json)),
         Command::Setup => {
+            account()?;
+            crate::update::maintain(false)?;
             native::setup()?;
             let until = Instant::now() + Duration::from_secs(10);
             loop {
@@ -195,7 +201,10 @@ pub async fn supervise(
     stop: CancellationToken,
 ) -> Result<Exit> {
     let path = config::path()?;
-    let mut info = json!({"config_path": path, "config": "waiting"});
+    let exe = env::current_exe()?;
+    let installed = tokio::fs::metadata(&exe).await?.modified()?;
+    let mut info =
+        json!({"config_path": path, "config": "waiting", "version":env!("CARGO_PKG_VERSION")});
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut sample = None;
@@ -238,6 +247,14 @@ pub async fn supervise(
                 continue;
             }
             _ = tick.tick() => (),
+        }
+        if tokio::fs::metadata(&exe)
+            .await
+            .and_then(|m| m.modified())
+            .is_ok_and(|time| time != installed)
+        {
+            log::info!("executable replaced; restarting service");
+            break Exit::Restart;
         }
         let bytes = match tokio::fs::read(&path).await {
             Ok(bytes) => bytes,
@@ -420,6 +437,7 @@ fn check(as_json: bool) -> ExitCode {
         let report = json!({
             "installed": known.then_some(manager.installed), "boot_enabled": known.then_some(manager.boot),
             "running": known.then_some(manager.pid.is_some()), "pid": manager.pid, "account": account,
+            "version": info["version"],
             "config_path": info["config_path"], "config": info["config"], "config_error": info["config_error"],
             "startup_error": info["startup_error"], "mode": info["mode"], "name": info["name"],
             "mesh": info["mesh"], "using_previous": previous, "ready": ready, "issues": issues,

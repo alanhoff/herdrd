@@ -7,11 +7,11 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
-use http::{Method, StatusCode, header};
+use http::{StatusCode, header};
 use http_body_util::Full;
 use hyper::upgrade::Upgraded;
 use hyper_util::rt::TokioIo;
-use iroh_relay::server::http_server::{BytesBody, Handlers};
+use iroh_relay::server::http_server::BytesBody;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
@@ -23,7 +23,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tokio_websockets::{Limits, Message, ServerBuilder, WebSocketStream};
 
 use super::{
-    Session, Sessions, access,
+    Session,
     core::{self, Core, Fault, text},
     terminal, transfer,
 };
@@ -265,11 +265,102 @@ impl Workspace {
             "Take control before sending a file"
         );
         let mut core = Core::open().await?;
+        let (action, params) = if req.action == "update" {
+            ensure!(pin.name.is_some(), "Use server update for the hub");
+            // hc resolves argv[0] as an agent template before searching PATH.
+            ("run", json!({"line":"herdrd update","keep":true}))
+        } else {
+            (req.action.as_str(), req.params.clone())
+        };
         tokio::select! {
             biased;
             _ = pin.invalidated(), if req.action != "connect" => bail!(Fault::Unknown("Machine disconnected.".into())),
-            answer = core.action(&pin, &req.action, &req.id, req.params.clone(), interactive) => answer,
+            answer = core.action(&pin, action, &req.id, params, interactive) => answer,
         }
+    }
+
+    fn tracked(action: &str) -> bool {
+        matches!(
+            action,
+            "run"
+                | "update"
+                | "exec"
+                | "label"
+                | "keep"
+                | "send"
+                | "keys"
+                | "interrupt"
+                | "kill"
+                | "remove"
+                | "put"
+                | "edit"
+                | "overwrite"
+                | "file.rename"
+                | "file.delete"
+                | "file.mkdir"
+                | "file.create"
+                | "save"
+                | "connect"
+                | "transfer.begin"
+                | "transfer.resume"
+                | "transfer.cancel"
+                | "transfer.pause"
+        )
+    }
+
+    pub(super) async fn invoke(
+        self: &Arc<Self>,
+        action: &str,
+        target: Option<Target>,
+        operation: Option<&str>,
+        params: Value,
+    ) -> Result<Value> {
+        let id = match operation {
+            Some(id) if valid_id(id) => id.to_string(),
+            None if !Self::tracked(action) && action != "receipt" => {
+                format!("{:032x}", rand::random::<u128>())
+            }
+            _ => bail!("Provide operation_id: 32 lowercase hexadecimal digits"),
+        };
+        let digest = blake3::hash(&serde_json::to_vec(&(action, &target, &params))?);
+        let req = Request {
+            id,
+            action: action.into(),
+            target,
+            params,
+            workspace: Some("0".repeat(32)),
+        };
+        let permit = self
+            .permits
+            .clone()
+            .try_acquire_owned()
+            .context("Hub busy")?;
+        let session = Session::default();
+        let cancel = session.logout.clone().drop_guard();
+        let (tx, mut rx) = mpsc::channel(2);
+        let hub = self.clone();
+        self.tasks.spawn(async move {
+            let _permit = permit;
+            hub.dispatch(req, digest, session, tx).await;
+        });
+        let mut last = None;
+        while let Some(answer) = rx.recv().await {
+            last = Some(answer);
+        }
+        cancel.disarm();
+        let reply: Value = serde_json::from_str(&last.context("Hub stopped; outcome unknown")?)?;
+        if let Some(error) = reply["error"].as_str() {
+            ensure!(
+                reply["uncertain"] != true,
+                "Outcome unknown: {error}. Do not retry automatically."
+            );
+            bail!("{error}");
+        }
+        Ok(if reply["pending"] == true {
+            reply
+        } else {
+            reply["result"].clone()
+        })
     }
 
     async fn dispatch(
@@ -286,30 +377,7 @@ impl Workspace {
                 "uncertain":matches!(e.downcast_ref::<Fault>(), Some(Fault::Unknown(_)))
             })
         };
-        let ticket = matches!(
-            req.action.as_str(),
-            "run"
-                | "exec"
-                | "label"
-                | "keep"
-                | "send"
-                | "keys"
-                | "interrupt"
-                | "kill"
-                | "remove"
-                | "put"
-                | "edit"
-                | "overwrite"
-                | "file.rename"
-                | "file.delete"
-                | "file.mkdir"
-                | "save"
-                | "connect"
-                | "transfer.begin"
-                | "transfer.resume"
-                | "transfer.cancel"
-                | "transfer.pause"
-        );
+        let ticket = Self::tracked(&req.action);
         let result = async {
             ensure!(self.active() && session.valid(), "Access expired");
             if ticket || req.action == "receipt" {
@@ -574,91 +642,68 @@ pub(super) async fn receive(ws: &mut Socket) -> Result<Value> {
     )?)
 }
 
-pub(super) fn register(
-    routes: &mut Handlers,
-    origin: &str,
+pub(super) fn upgrade(
+    mut req: http::Request<hyper::body::Incoming>,
     hub: Arc<Workspace>,
-    sessions: Option<Arc<Mutex<Sessions>>>,
-) {
-    let origin = origin.trim_end_matches('/').to_string();
-    routes.insert(
-        (Method::GET, "/dashboard/api/stream"),
-        Box::new(move |mut req, response| {
-            let reject = |status| {
-                Ok(http::Response::builder()
-                    .status(status)
-                    .body::<BytesBody>(Box::new(Full::default()))?)
-            };
-            let headers = req.headers();
-            if req.uri().query().is_some()
-                || headers
-                    .get(header::ORIGIN)
-                    .is_none_or(|o| o != origin.as_str())
-                || headers.get_all(header::ORIGIN).iter().count() != 1
-            {
-                return reject(StatusCode::FORBIDDEN);
-            }
-            let Some(session) = access(&sessions, headers) else {
-                return reject(StatusCode::UNAUTHORIZED);
-            };
-            if !hub.active() {
-                return reject(StatusCode::SERVICE_UNAVAILABLE);
-            }
-            let has = |name, word: &str| {
-                headers
-                    .get_all(name)
-                    .iter()
-                    .filter_map(|v| v.to_str().ok())
-                    .any(|v| {
-                        v.split(',')
-                            .any(|part| part.trim().eq_ignore_ascii_case(word))
-                    })
-            };
-            let Some(key) = headers.get(header::SEC_WEBSOCKET_KEY) else {
-                return reject(StatusCode::BAD_REQUEST);
-            };
-            if !has(header::CONNECTION, "upgrade")
-                || !has(header::UPGRADE, "websocket")
-                || headers
-                    .get(header::SEC_WEBSOCKET_VERSION)
-                    .is_none_or(|v| v != "13")
-                || !BASE64.decode(key.as_bytes()).is_ok_and(|k| k.len() == 16)
-            {
-                return reject(StatusCode::BAD_REQUEST);
-            }
-            let accept = BASE64.encode(
-                &Sha1::new()
-                    .chain_update(key.as_bytes())
-                    .chain_update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
-                    .finalize(),
-            );
-            let upgraded = hyper::upgrade::on(&mut req);
-            let app = hub.clone();
-            hub.tasks.spawn(async move {
-                let Ok(Ok(io)) = timeout(Duration::from_secs(10), upgraded).await else {
-                    return;
-                };
-                let mut ws = ServerBuilder::new()
-                    .limits(Limits::default().max_payload_len(Some(8 * MIB)))
-                    .serve(TokioIo::new(io));
-                tokio::select! {
-                    biased;
-                    _ = app.stop.cancelled() => {}
-                    _ = session.ended() => {}
-                    result = app.serve(&mut ws, &session) => {
-                        if let Err(error) = result {
-                            let _ = send_json(&mut ws,json!({"error":error.to_string()})).await;
-                        }
-                    }
-                }
-                let _ = timeout(Duration::from_secs(1), ws.close()).await;
-            });
-            Ok(response
-                .status(StatusCode::SWITCHING_PROTOCOLS)
-                .header(header::UPGRADE, "websocket")
-                .header(header::CONNECTION, "Upgrade")
-                .header(header::SEC_WEBSOCKET_ACCEPT, accept)
-                .body::<BytesBody>(Box::new(Full::default()))?)
-        }),
+    session: Session,
+) -> super::Response {
+    let headers = req.headers();
+    if !hub.active() {
+        return super::empty(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let has = |name, word: &str| {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| {
+                v.split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case(word))
+            })
+    };
+    let Some(key) = headers.get(header::SEC_WEBSOCKET_KEY) else {
+        return super::empty(StatusCode::BAD_REQUEST);
+    };
+    if !has(header::CONNECTION, "upgrade")
+        || !has(header::UPGRADE, "websocket")
+        || headers
+            .get(header::SEC_WEBSOCKET_VERSION)
+            .is_none_or(|v| v != "13")
+        || !BASE64.decode(key.as_bytes()).is_ok_and(|k| k.len() == 16)
+    {
+        return super::empty(StatusCode::BAD_REQUEST);
+    }
+    let accept = BASE64.encode(
+        &Sha1::new()
+            .chain_update(key.as_bytes())
+            .chain_update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+            .finalize(),
     );
+    let upgraded = hyper::upgrade::on(&mut req);
+    let app = hub.clone();
+    hub.tasks.spawn(async move {
+        let Ok(Ok(io)) = timeout(Duration::from_secs(10), upgraded).await else {
+            return;
+        };
+        let mut ws = ServerBuilder::new()
+            .limits(Limits::default().max_payload_len(Some(8 * MIB)))
+            .serve(TokioIo::new(io));
+        tokio::select! {
+            biased;
+            _ = app.stop.cancelled() => {}
+            _ = session.ended() => {}
+            result = app.serve(&mut ws, &session) => {
+                if let Err(error) = result {
+                    let _ = send_json(&mut ws,json!({"error":error.to_string()})).await;
+                }
+            }
+        }
+        let _ = timeout(Duration::from_secs(1), ws.close()).await;
+    });
+    Ok(http::Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::UPGRADE, "websocket")
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::SEC_WEBSOCKET_ACCEPT, accept)
+        .body::<BytesBody>(Box::new(Full::default()))?)
 }

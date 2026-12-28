@@ -1,6 +1,7 @@
 import { computed, Text, View, windowSize } from "nsh";
 import { Button } from "nsh/base";
 import type { Snapshot } from "./Dashboard";
+import { Update } from "./Update";
 import { CopyButton, Icon, secondary, Status } from "./ui";
 
 function Fact(props: { label: string; value: string }) {
@@ -35,7 +36,11 @@ export function Health(props: { data: Snapshot; refresh: () => void; loading: bo
         </Each>
       </View>
       <View>
-        <Text role="header" accessibilityLevel={2} class="mb-3 text-base font-semibold text-foreground">Server</Text>
+        <View class="mb-3 flex-row flex-wrap items-center justify-between gap-3">
+          <Text role="header" accessibilityLevel={2} class="text-base font-semibold text-foreground">Server</Text>
+          <Update refresh={props.refresh} />
+        </View>
+        <Fact label="herdrd" value={status().version} />
         <Fact label="Origin" value={props.data.origin} />
         <Fact label="Role" value={status().role === "leader" ? "Leader" : "Standby"} />
         <Fact label="Enrollment" value={props.data.enrollment === "invite" ? "Invite only" : "Shared secret"} />
