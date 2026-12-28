@@ -1,17 +1,52 @@
 //! Sessionless Streamable HTTP. Only the published 2026-07-28 revision is supported.
 mod tools;
 
+use std::{sync::Arc, time::Duration};
+
 use data_encoding::{BASE64, HEXLOWER};
 use http::{HeaderMap, Method, StatusCode, header, request::Parts};
-use hyper::body::Incoming;
+use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::{net::TcpListener, task::JoinSet};
 
 use super::{Response, Site, body, empty, is_json, json_response, only_header};
 
 const VERSION: &str = "2026-07-28";
 const SKILL: &str = include_str!("../../skills/herdrd/SKILL.md");
 const URI: &str = "skill://herdrd/SKILL.md";
+
+impl Site {
+    pub async fn serve_mcp(self: Arc<Self>, listener: TcpListener) -> anyhow::Result<()> {
+        let mut clients = JoinSet::new();
+        loop {
+            tokio::select! {
+                _ = self.stop.cancelled() => break,
+                Some(done) = clients.join_next() => done?,
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted?;
+                    let site = self.clone();
+                    clients.spawn(async move {
+                        let http = service_fn(move |req: http::Request<Incoming>| {
+                            let site = site.clone();
+                            async move {
+                                let (parts, body) = req.into_parts();
+                                handle(&site, parts, body).await.map_err(std::io::Error::other)
+                            }
+                        });
+                        let _ = http1::Builder::new()
+                            .timer(TokioTimer::new())
+                            .header_read_timeout(Duration::from_secs(10))
+                            .serve_connection(TokioIo::new(stream), http).await;
+                    });
+                }
+            }
+        }
+        clients.shutdown().await;
+        Ok(())
+    }
+}
 
 fn resource() -> Value {
     let description = SKILL
@@ -76,7 +111,7 @@ fn authorized(headers: &HeaderMap, token: Option<blake3::Hash>) -> bool {
 }
 
 pub(super) async fn handle(site: &Site, parts: Parts, input: Incoming) -> Response {
-    let Some(mcp) = &site.mcp else {
+    let Some(mcp) = site.mcp.as_ref().filter(|_| parts.uri.path() == "/mcp") else {
         return empty(StatusCode::NOT_FOUND);
     };
     let headers = &parts.headers;
@@ -193,6 +228,75 @@ pub(super) async fn handle(site: &Site, parts: Parts, input: Incoming) -> Respon
         StatusCode::OK,
         json!({"jsonrpc":"2.0","id":id,"result":result}),
     )
+}
+
+#[tokio::test]
+async fn private_mcp_is_exclusive_to_its_listener() -> anyhow::Result<()> {
+    use tokio_util::sync::CancellationToken;
+
+    let _ = iroh_relay::tls::default_provider()
+        .as_ref()
+        .clone()
+        .install_default();
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let stop = CancellationToken::new();
+    let cfg = crate::config::parse(
+        b"dashboard: {auth: false}\nmcp: {http_bind: '127.0.0.1:0', auth: {token: operator}}",
+    )?;
+    let listener = TcpListener::bind(cfg.mcp.as_ref().unwrap().http_bind.unwrap()).await?;
+    let private = format!("http://{}", listener.local_addr()?);
+    let site = Site::new(
+        cfg.dashboard,
+        cfg.mcp,
+        "https://mesh.example/",
+        crate::config::Enrollment::Invite,
+        client.clone(),
+        Default::default(),
+        None,
+        Default::default(),
+        stop.clone(),
+    )?;
+    let worker = tokio::spawn(site.clone().serve_mcp(listener));
+    let relay = TcpListener::bind("127.0.0.1:0").await?;
+    let public = format!("http://{}/mcp", relay.local_addr()?);
+    let public_request = async {
+        let (stream, _) = relay.accept().await?;
+        http1::Builder::new()
+            .keep_alive(false)
+            .serve_connection(
+                TokioIo::new(stream),
+                service_fn(move |req| site.clone().handle(req)),
+            )
+            .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let (_, response) = tokio::try_join!(public_request, async {
+        Ok(client.post(public).bearer_auth("operator").send().await?)
+    })?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let url = format!("{private}/mcp");
+    assert_eq!(
+        client.post(&url).send().await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        client
+            .get(format!("{private}/dashboard"))
+            .send()
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let discovery = client.post(url).bearer_auth("operator")
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", VERSION).header("mcp-method", "server/discover")
+        .body(json!({"id":1,"jsonrpc":"2.0","method":"server/discover","params":{"_meta":{
+            "io.modelcontextprotocol/protocolVersion":VERSION,"io.modelcontextprotocol/clientCapabilities":{}
+        }}}).to_string()).send().await?;
+    assert_eq!(discovery.status(), StatusCode::OK);
+    stop.cancel();
+    worker.await??;
+    Ok(())
 }
 
 #[test]

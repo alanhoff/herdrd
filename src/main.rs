@@ -27,7 +27,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use iroh::{Endpoint, SecretKey};
 use rustls::pki_types::CertificateDer;
-use tokio::{sync::watch, task::JoinSet, time::timeout};
+use tokio::{net::TcpListener, sync::watch, task::JoinSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use access::Authority;
@@ -376,6 +376,7 @@ async fn run(
         .map(|_| registry::Bindings::new(endpoint.id(), routes.clone()));
     let web_tasks = tokio_util::task::TaskTracker::new();
     let directory = if let Some((bind, tls, authority)) = host {
+        let mcp_bind = mcp.as_ref().and_then(|m| m.http_bind);
         let site = dashboard::Site::new(
             dashboard,
             mcp,
@@ -387,6 +388,11 @@ async fn run(
             web_tasks.clone(),
             stop.clone(),
         )?;
+        if let Some(addr) = mcp_bind {
+            let listener = TcpListener::bind(addr).await.context("bind mcp.http_bind")?;
+            log::info!("MCP: http://{}/mcp", listener.local_addr()?);
+            workers.spawn(site.clone().serve_mcp(listener));
+        }
         workers.spawn(relay::serve(
             bind,
             tls,

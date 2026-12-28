@@ -1,7 +1,7 @@
 {
   "name": "herdrd",
   "id": "dev.herdr.herdrd.web",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "nsh": "0.11.1",
   "appearance": "dark",
   "icon": "web/mark.svg",

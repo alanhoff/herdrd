@@ -17,6 +17,8 @@
 # Optional: independent MCP endpoint at /mcp. Use a separate high-entropy token.
 # mcp:
 #   auth: {token: "replace-with-a-dedicated-token"}
+#   # Move /mcp off HTTPS and onto a private, unencrypted listener:
+#   http_bind: "127.0.0.1:8080"
 # An explicit auth: false grants anyone with access full control of that endpoint.
 server:
   bind: "0.0.0.0:8443"

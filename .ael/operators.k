@@ -10,7 +10,7 @@ _installer = ref.component("installer")
 
 ael.Requirement("mcp") {
     title = "Agent access"
-    statement = "An opt-in, independent /mcp endpoint serves the current MCP revision only. Require an explicit false or an Authorization Bearer token. No dashboard, cookie, mesh credential or URL token is needed or accepted as an alternative."
+    statement = "An opt-in /mcp endpoint serves the current MCP revision on exactly one listener. Operators can isolate it on a private network without exposing it on the relay. Require an explicit false or an Authorization Bearer token. No dashboard, cookie, mesh credential or URL token is needed or accepted as an alternative."
     description = "Offer concise schemas for mesh health, membership, invitations, revocation, ping, machine and core facts, programs, execution, terminal interaction and outcomes, files, agents, workflows, shared templates and updates. Expose a packaged skill on demand. Apply the same authority, boundedness and exact binding checks as the dashboard. No unrestricted IPC passthrough."
 }
 ael.Interface("mcp") {
@@ -18,14 +18,14 @@ ael.Interface("mcp") {
     mechanism = "wire"
     compatibility = "2026-07-28"
     description = "Accept absent Origin or the exact configured public HTTPS server origin, otherwise 403. For tracked machine mutations callers provide a fresh 32-character lower-case hex operation ID. Use outcome with the same ID and target to look up a receipt. A lost request cancels pending work where possible; a dispatched effect may have occurred. Finish its receipt or return unknown, never issue it again. Inline file I/O is bounded to 64 KiB; use the transfer worker for machine copies."
-    statement = "One UTF-8 JSON-RPC 2.0 POST of at most 1 MiB per request on the server's TLS origin. Authenticate and check Origin before processing. Match protocol, method and applicable name headers to body metadata. Name the required version on missing metadata. No sessions. Return JSON results or protocol errors, never cache private output."
+    statement = "One UTF-8 JSON-RPC 2.0 POST of at most 1 MiB per request at /mcp. Use the server's TLS origin unless mcp.http_bind selects a dedicated HTTP listener. Then /mcp returns 404 on TLS, even with the token, and all other paths return 404 on HTTP. Authenticate and check Origin before processing. Match protocol, method and applicable name headers to body metadata. Name the required version on missing metadata. No sessions. Return JSON results or protocol errors, never cache private output."
     delivery = "server/discover, tools/list, tools/call, resources/list and read, resource templates listing and skills/list and get. Stable discovery order, concise results and explicit truncation. One skill://herdrd/SKILL.md with manifest, size and SHA-256. Program indexes expose exit facts and operation IDs for reconciliation. Tool failures distinguish execution errors from unknown outcomes. Never replay an action."
     preserves = [ref.invariant("identity")]
 }
 ael.Operation(_web, "mcp") {
     title = "Serve agent tools"
     interface = ref.interface("mcp")
-    statement = "Check the independent MCP gate before any effect. Share live operator dispatch and pinned core actions. Only the active named hub addresses machines. Keep operation IDs and results separate from all browser principals. Omitted MCP and connect mode serve no endpoint."
+    statement = "Check the listener, path and independent MCP gate before any effect. Share live operator dispatch and pinned core actions. Only the active named hub addresses machines. Keep operation IDs and results separate from all browser principals. Omitted MCP and connect mode serve no endpoint. The dedicated HTTP worker bounds header reads, isolates connection errors and stops accepting and reaps connections on cancellation."
     description = "Accept versioned workflow documents with text notes, named argv presets with cwd and keep, and favorites bound to a named endpoint and core. Reject malformed collections before storing a document that the dashboard cannot open. For text beyond the inline limit request fewer lines or use byte ranges."
     calls = [_admin.operation("dispatch"), _web.operation("control"), _web.operation("transfer"), _installer.operation("update")]
     reads = [_web.state("receipts"), _web.state("transfers")]
@@ -51,11 +51,11 @@ ael.Operation(_web, "claims") {
     effects = { forbids = ["blocking", "io"] }
 }
 ael.Decision("operator_http") {
-    title = "One verified listener, distinct operators"
-    statement = "Use Hyper's asynchronous request path on the same TLS listener as Iroh. Keep Iroh's relay upgrade service and stream type, handshake deadlines and mesh routes. Dispatch bounded body reads and gateway key fetches outside synchronous handlers. Keep full examples in the skill instead of resending them in discovery."
-    rationale = "Synchronous callbacks cannot await a body that Hyper must poll. A dedicated MCP principal and independently verified SSO subjects avoid leaking work between operators at the cost of separate workspaces. The operator trusts every configured application user as an administrator."
+    title = "Separate MCP by port when the relay is public"
+    statement = "Keep the dashboard on Iroh's TLS listener. Use the same asynchronous Hyper MCP handler there or exclusively on mcp.http_bind. Bind before serving, never fall back on error. Keep Iroh's relay upgrades, deadlines and mesh routes. Dispatch bounded body reads and gateway key fetches outside synchronous handlers. Keep full examples in the skill instead of resending them in discovery."
+    rationale = "A separate port lets network policy admit only the gateway without a proxy or access to relay TLS keys. HTTP carries the token and results in cleartext, so the operator must isolate that listener on a trusted network. A dedicated MCP principal and independently verified SSO subjects keep workspaces separate. The operator trusts every configured application user as an administrator."
     assumes = [ref.assumption("trust")]
-    rejected_alternatives = { forward_email = "An origin caller can invent unsigned headers.", shared_auth = "A browser session must not authorize a tool call.", generic_rpc = "An arbitrary method or address bypasses target validation.", legacy = "Only the current sessionless protocol was requested." }
+    rejected_alternatives = { shared_port_only = "A network policy cannot distinguish /mcp from relay traffic on the same port.", forward_email = "An origin caller can invent unsigned headers.", shared_auth = "A browser session must not authorize a tool call.", generic_rpc = "An arbitrary method or address bypasses target validation.", legacy = "Only the current sessionless protocol was requested." }
     motivated_by = [ref.requirement("mcp"), ref.requirement("sso")]
     governs = [_web, ref.component("relay").operation("serve")]
 }
@@ -183,7 +183,7 @@ ael.Requirement("operator_guide") {
 impl.Bind(_templates) { owns = [impl.glob("src/templates.rs")] }
 impl.Bind(_installer) { owns = [impl.glob("src/update.rs"), impl.glob("install.sh"), impl.glob("install.ps1")] }
 impl.Bind(_web.operation("mcp")) {
-    code = [impl.symbol("handle",file="src/dashboard/mcp.rs"), impl.symbol("call",file="src/dashboard/mcp/tools.rs"), impl.symbol("Workspace::invoke"), impl.file("skills/herdrd/SKILL.md")]
+    code = [impl.symbol("Site::serve_mcp"), impl.symbol("Site::handle"), impl.symbol("handle",file="src/dashboard/mcp.rs"), impl.symbol("call",file="src/dashboard/mcp/tools.rs"), impl.symbol("Workspace::invoke"), impl.file("skills/herdrd/SKILL.md")]
 }
 impl.Bind(_web.operation("sso")) {
     code = [impl.symbol("Gateway::verify"), impl.symbol("Gateway::key"), impl.symbol("Site::handle"), impl.symbol("Site::workspace"), impl.file("web/App.tsx")]
@@ -201,7 +201,8 @@ impl.Bind(_installer.operation("install")) { code = [impl.symbol("core",file="sr
 impl.Bind(_installer.operation("select")) { code = [impl.symbol("select",file="src/update.rs")] }
 impl.Bind(_installer.operation("update")) { code = [impl.symbol("update",file="src/update.rs"), impl.symbol("stage",file="src/update.rs"), impl.file("web/Update.tsx")] }
 impl.Bind(ref.requirement("mcp")) {
-    verified_by = [impl.symbol("mcp_binds_the_token_and_call_to_one_header_set", purpose="Rejects cookie fallback, duplicate credentials and mismatched tool names including encoded headers.")]
+    verified_by = [impl.symbol("mcp_binds_the_token_and_call_to_one_header_set", purpose="Rejects cookie fallback, duplicate credentials and mismatched tool names including encoded headers."),
+        impl.symbol("private_mcp_is_exclusive_to_its_listener", purpose="Confirms only the dedicated port serves authenticated discovery and that it refuses dashboard requests.")]
 }
 impl.Bind(ref.requirement("sso")) {
     verified_by = [impl.symbol("signed_subjects_are_bound_to_the_configured_gateway",purpose="Checks signed subject isolation, expiry, audience and rejection of mixed login configuration.")]

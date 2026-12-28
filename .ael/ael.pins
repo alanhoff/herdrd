@@ -255,6 +255,11 @@
           "file": "src/dashboard/mcp.rs",
           "signature_hash": "6a1000fa83f88ae5afd24b986dd41c7d829c59cb8d41053871457a9a8336584f",
           "body_hash": "e0376126e9ad9ac1271e6d53e83a34151a485562228d7ce58fddab121e9c8d1f"
+        },
+        "crate::dashboard::mcp::private_mcp_is_exclusive_to_its_listener": {
+          "file": "src/dashboard/mcp.rs",
+          "signature_hash": "b5ea7706bbe8ef48ebcc7e78bce4fd55a82262abb1adbf2549faeb7657f6bb8b",
+          "body_hash": "d8e00bcae6281d789662d4b3a8d3a3de60b6e7d70895a4a1d6368c8893372097"
         }
       }
     },
@@ -1304,6 +1309,14 @@
     },
     "operation.web::mcp": {
       "signatures": {
+        "crate::dashboard::Site::handle": {
+          "file": "src/dashboard.rs",
+          "signature_hash": "03a5d36f4239d4e563ebad7e81c81bc3377ed238d578720746fcad3624ef25fa"
+        },
+        "crate::dashboard::mcp::Site::serve_mcp": {
+          "file": "src/dashboard/mcp.rs",
+          "signature_hash": "91376cb8f9e32eaa71780801f7cea60b0c1d1b639449d0f9838d4b61259a669d"
+        },
         "crate::dashboard::mcp::handle": {
           "file": "src/dashboard/mcp.rs",
           "signature_hash": "86e4499932851c7f37051c70e697637d0485a987e59302bef16edb71ead7ad1b"
@@ -1383,6 +1396,10 @@
         "crate::config::Enrollment": {
           "file": "src/config.rs",
           "signature_hash": "e8a8cf405b60bc64d2fe03beade69d98cc705749a35e01b82cdb56267bd41295"
+        },
+        "crate::config::Mcp": {
+          "file": "src/config.rs",
+          "signature_hash": "f28a5e76b569603da7f21c773d564ff395384c14c71445fca5c8b9daf1ee7407"
         },
         "crate::config::Selector": {
           "file": "src/config.rs",

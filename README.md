@@ -130,6 +130,8 @@ mcp:
 
 Use [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) at `https://mesh.example.com:8443/mcp` with `Authorization: Bearer <token>`. Use a client that supports **2026-07-28** and per-request metadata. There is no legacy initialization handshake. If the client sends an Origin, it must match the server’s public HTTPS origin.
 
+To keep MCP off the public relay, set `http_bind: "127.0.0.1:8080"` under `mcp`. Only `http://127.0.0.1:8080/mcp` serves MCP now. The HTTPS port returns 404 for `/mcp` and still serves the relay and dashboard. HTTP carries the token and results **without encryption**. Use loopback or a private network restricted to your gateway. If the bind fails, the server stops rather than exposing MCP on HTTPS.
+
 Read the [herdrd skill](skills/herdrd/SKILL.md) on demand at `skill://herdrd/SKILL.md`. It includes arguments, examples, paging and lost-reply handling. The server advertises it through `skills/list` and `resources/list`.
 
 | Tools | Scope |

@@ -90,7 +90,7 @@ ael.Constraint("distribution") {
     category = "platform"
     scope = [_app, _proof]
     statement = "Preserve PROMPT.md. Ship one stable Rust 2024 MIT binary, Cargo.lock, license, private-state ignores, short README with example YAML paths and reproducible Dockerfile/compose.yaml. Use Tokio, clap, Serde, serde-saphyr and matching Iroh and iroh-relay 1.7.0 (server), no second QUIC stack."
-    description = "Keep herdrd 0.3.0 aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds and the Chromium matrix pass. Reduce push-to-publication time by at least 70% against the 38 min 05 s push-to-end-of-checks baseline (run 52271821357, publication blocked). Target at most 685 s from workflow creation to published release. Count runner queues, cache work, packaging and checks. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
+    description = "Keep herdrd 0.4.0 aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds and the Chromium matrix pass. Reduce push-to-publication time by at least 70% against the 38 min 05 s push-to-end-of-checks baseline (run 52271821357, publication blocked). Target at most 685 s from workflow creation to published release. Count runner queues, cache work, packaging and checks. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
 }
 ael.Constraint("development_isolation") {
     title = "Keep production accounts untouched"
@@ -296,7 +296,7 @@ ael.Component("admin") {
 
 ael.Config(_config, "settings") {
     title = "Settings"
-    description = "Dashboard and MCP each require explicit independent auth on the server's TLS listener. dashboard.auth selects false, a nonempty username without a colon and nonempty password, or sso with HTTPS issuer, audience and optional HTTPS JWKS URL and assertion header. Optional dashboard.origin selects the gateway's HTTPS browser origin, not the enrollment origin. mcp.auth selects false or a dedicated nonempty token. Reject unknown fields, mixed methods and invalid secrets without quoting input."
+    description = "Dashboard and MCP each require explicit independent auth. dashboard.auth selects false, a nonempty username without a colon and nonempty password, or sso with HTTPS issuer, audience and optional HTTPS JWKS URL and assertion header. Optional dashboard.origin selects the gateway's HTTPS browser origin, not the enrollment origin. mcp.auth selects false or a dedicated nonempty token. Optional mcp.http_bind is a socket address that moves /mcp from HTTPS to a private HTTP listener. Reject unknown fields, mixed methods and invalid secrets without quoting input."
     statement = "Read YAML from XDG_CONFIG_HOME/herdrd/config.yaml or ~/.config/herdrd/config.yaml (APPDATA/herdrd/config.yaml on Windows). CLI bind, url and credentials override file settings. Resolve server.bind, public_url, secret_file, tls_cert, tls_key, enrollment, policy and cluster_dir, peer.url and either secret_file or invite_file, optional ca_cert and additional relays. Only a service uses daemon.mode and daemon.name. Require a connect name; only an explicit server name enables a hub. Validate every origin, require invitation mode for policy and reject invalid selectors."
 }
 ael.State(_config, "key") {
@@ -352,7 +352,7 @@ ael.Operation(_app, "service") {
 }
 ael.Operation(_app, "run") {
     title = "Run"
-    statement = "Dispatch local commands without starting a daemon. Compose per-process health observations, private admin socket, roles, endpoint and peer listeners. Run admin, relay with QAD, accept loop, discovery and registry in independent supervised tasks. Directory maintenance owns the leadership loop; observations update in the owning workers, not detached monitors. Never await a probe in acceptance."
+    statement = "Dispatch local commands without starting a daemon. Compose per-process health observations, private admin socket, roles, endpoint and peer listeners. Bind any dedicated MCP socket before starting the relay; failure stops startup. Run admin, relay with QAD, optional MCP listener, accept loop, discovery and registry in independent supervised tasks. Directory maintenance owns the leadership loop; observations update in the owning workers, not detached monitors. Never await a probe in acceptance."
     description = "Report isolated connection errors without killing listeners. Fatal worker failure or INT/TERM triggers coordinated cancellation: stop admission, election and IPC, attempt Leave for connected clients, close endpoint and relays, end pumps, kill and reap outstanding children and join tasks. Hold the writer lock through shutdown. Run blocking storage outside async executor threads, including blocking regions for synchronous Iroh HTTP callbacks."
     calls = [_relay.operation("serve"), _relay.operation("endpoint"), _discovery.operation("accept"), _discovery.operation("follow"), _discovery.operation("maintain"), _registry.operation("sync"), _tunnel.operation("listen"), _tunnel.operation("receive"), _admin.operation("dispatch"), ref.component("web").operation("serve"), ref.component("web").operation("mcp"), ref.component("templates").operation("sync")]
     effects = { forbids = ["blocking"] }
@@ -646,7 +646,7 @@ impl.Bind(_app.operation("run")) {
     code = [impl.symbol("Cli"), impl.symbol("main"), impl.symbol("Daemon::prepare"), impl.symbol("drive"), impl.symbol("run", file="src/main.rs"), impl.symbol("accept", file="src/main.rs")]
 }
 impl.Bind(_config.config("settings")) {
-    code = [impl.symbol("Settings"), impl.symbol("Selector"), impl.symbol("Enrollment"), impl.file("config.example.yaml"), impl.file("config.invite.yaml")]
+    code = [impl.symbol("Settings"), impl.symbol("Mcp"), impl.symbol("Selector"), impl.symbol("Enrollment"), impl.file("config.example.yaml"), impl.file("config.invite.yaml")]
 }
 impl.Bind(_config.state("key")) { code = [impl.symbol("identity", file="src/config.rs")] }
 impl.Bind(_config.operation("load")) {

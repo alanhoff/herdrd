@@ -295,7 +295,7 @@ impl Site {
         } else {
             None
         };
-        if mcp.is_some() {
+        if mcp.as_ref().is_some_and(|m| m.http_bind.is_none()) {
             log::info!("MCP: {origin}mcp");
         }
         Ok(Arc::new(Self {
@@ -349,6 +349,9 @@ impl Site {
         let headers = &parts.headers;
         let path = parts.uri.path();
         if path == "/mcp" {
+            if self.mcp.as_ref().is_some_and(|m| m.http_bind.is_some()) {
+                return empty(StatusCode::NOT_FOUND);
+            }
             return mcp::handle(&self, parts, body_stream).await;
         }
         let Some(gate) = &self.gate else {

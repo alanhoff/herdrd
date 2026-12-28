@@ -57,6 +57,7 @@ pub struct Sso {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mcp {
+    pub http_bind: Option<SocketAddr>,
     #[serde(deserialize_with = "mcp_auth")]
     pub auth: Option<blake3::Hash>,
 }
