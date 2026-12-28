@@ -282,9 +282,10 @@ worker and files up to 100 MB (100,000,000 bytes). It removes its lab on exit. S
 `HERDRD_CAPTURES=1` to keep design captures under `target/design/`.
 Tests use loopback ports 37440 and 37441, not the preview.
 
-Only CI/CD runs the OS matrix. One release worker per OS (Linux x64 GNU,
-macOS and Windows) runs `python3 e2e/lab.py --native` for the terminal
-and file cases. Without the Linux test clock, another tab
+Only CI/CD runs the OS matrix. It builds the web package once, embeds it
+in all six binaries, then tests the Linux x64 GNU, macOS and Windows archives.
+Each OS runs five separate labs with one Chromium worker per lab. B08–B11
+use two shards and B12 uses three. Without the Linux test clock, another tab
 signs out mid-copy to exercise session cancellation. Run on a clean worker with the
 matching hc and herdrd binaries in `target/release/`. Windows hc refreshes
 the account PATH, so a previously installed herdrd can take precedence.

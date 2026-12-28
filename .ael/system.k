@@ -90,7 +90,7 @@ ael.Constraint("distribution") {
     category = "platform"
     scope = [_app, _proof]
     statement = "Preserve PROMPT.md. Ship one stable Rust 2024 MIT binary, Cargo.lock, license, private-state ignores, short README with example YAML paths and reproducible Dockerfile/compose.yaml. Use Tokio, clap, Serde, serde-saphyr and matching Iroh and iroh-relay 1.7.0 (server), no second QUIC stack."
-    description = "Keep the herdrd version aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds succeed. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
+    description = "Keep the herdrd version aligned in Cargo.toml, Cargo.lock and the embedded Native Shell app. A version increase on main releases that commit through GitHub Actions after all six native builds and the Chromium matrix pass. Reduce push-to-publication time by at least 70% against the 38 min 05 s push-to-end-of-checks baseline (run 52271821357, publication blocked). Target at most 685 s from workflow creation to published release. Count runner queues, cache work, packaging and checks. Publish the archives and SHA256SUMS under the matching v-prefixed tag."
 }
 ael.Constraint("gates") {
     title = "Gates"

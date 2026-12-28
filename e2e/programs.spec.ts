@@ -112,7 +112,7 @@ test("B08 · peer PTY, resize, detach and observe the same process", {tag:"@smok
     console.log(mode,"history lines",loaded.length,"distinct",new Set(loaded).size);
     expect(loaded.length).toBeGreaterThanOrEqual(500);
     expect(loaded).toEqual(lines.slice(-loaded.length).map(line=>line.split(" ")[0]));
-    await button(page,"Close dialog").click();
+    await close(page);
   }
   const paint=await frames.evaluate(stop=>stop());
   console.log("paint",paint);

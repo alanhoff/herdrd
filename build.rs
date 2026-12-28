@@ -1,11 +1,20 @@
-use std::{env, io, path::PathBuf, process::Command};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-fn main() -> io::Result<()> {
+fn dashboard(out: &Path) -> io::Result<PathBuf> {
+    println!("cargo:rerun-if-env-changed=HERDRD_DASHBOARD_DIR");
+    if let Some(dir) = env::var_os("HERDRD_DASHBOARD_DIR") {
+        let site = PathBuf::from(dir);
+        println!("cargo:rerun-if-changed={}", site.display());
+        return Ok(site);
+    }
     println!("cargo:rerun-if-changed=nsh.json");
     println!("cargo:rerun-if-changed=web");
     println!("cargo:rerun-if-changed=ext/herdr-browser/src");
     println!("cargo:rerun-if-changed=ext/herdr-browser/Cargo.toml");
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let status = Command::new("nsh")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
@@ -13,14 +22,19 @@ fn main() -> io::Result<()> {
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("TARGET_CC")
         .args(["package", "--target", "web", "--out"])
-        .arg(&out)
+        .arg(out)
         .status()
         .expect("install Native Shell (https://nsh.dev/docs/installation/) to build herdrd");
-    let site = out.join("herdrd");
     assert!(
-        status.success() && site.join("index.html").is_file(),
+        status.success(),
         "failed to package the Native Shell dashboard"
     );
+    Ok(out.join("herdrd"))
+}
+
+fn main() -> io::Result<()> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let site = dashboard(&out)?;
     let index = site.join("index.html");
     let html = std::fs::read_to_string(&index)?;
     std::fs::write(index, html.replace(", maximum-scale=1", ""))?;

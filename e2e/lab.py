@@ -18,7 +18,7 @@ parser.add_argument("--auth", action="store_true")
 parser.add_argument("--invite", action="store_true")
 parser.add_argument("--unnamed", action="store_true")
 parser.add_argument("--disabled", action="store_true")
-parser.add_argument("--native", action="store_true", help="Run the native hub and peer cases, then stop the lab")
+parser.add_argument("--native", nargs=2, metavar=("GREP", "SHARD"), help="Run a native CI shard, then stop the lab")
 args = parser.parse_args()
 url = f"https://localhost:{args.port}"
 binary = repo / "target" / "release" / ("herdrd.exe" if os.name == "nt" else "herdrd")
@@ -188,7 +188,9 @@ try:
     print("Isolated lab", url, root.name, flush=True)
     if args.native:
         # On Windows a Playwright-managed web server can be killed without running finally.
-        tests = subprocess.Popen(["node", "node_modules/playwright/cli.js", "test", "--grep", "B0[89]|B1[012]"],
+        grep, shard = args.native
+        tests = subprocess.Popen(["node", "node_modules/playwright/cli.js", "test", "--grep", grep,
+                                  "--fully-parallel", "--shard", shard],
                                  cwd=repo / "e2e", env=dict(os.environ, HERDRD_LAB_URL=url))
     while not stop and os.getppid() == owner:
         time.sleep(0.1)
