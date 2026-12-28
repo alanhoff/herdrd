@@ -373,6 +373,7 @@ for(const auth of [false,true]) test("B12 · same-hub copy restart, owner isolat
       await configure(page,"other");
       await page.goto("/dashboard");
       await signIn(page,"other");
+      await peerLinks();
       await navigate(page,"Files");
       await button(page,"Select alpha").click({timeout:45000});
       await expect(button(page,"Upload")).toBeEnabled();

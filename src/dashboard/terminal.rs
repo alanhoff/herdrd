@@ -60,6 +60,12 @@ impl Viewer {
     fn run(self, mut input: mpsc::Receiver<Input>, output: mpsc::Sender<Vec<u8>>) -> Result<()> {
         let pair = native_pty_system().openpty(self.initial)?;
         let mut cmd = CommandBuilder::new("hc");
+        // portable-pty replaces the hub's PATH with the Windows registry PATH.
+        #[cfg(windows)]
+        cmd.env(
+            "PATH",
+            std::env::var_os("PATH").context("Missing PATH for hc")?,
+        );
         cmd.arg("attach");
         if self.observe {
             cmd.arg("--observe");
